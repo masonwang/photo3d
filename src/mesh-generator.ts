@@ -586,6 +586,9 @@ export function addBaseMesh(
     bbox: { min: [mnx, mny, mnz], max: [mxx, mxy, mxz] },
     gridWidth: panel.gridWidth,
     gridHeight: panel.gridHeight,
+    // Carry the focus maps through: main.ts hot-updates this mesh via its colMap.
+    colMap: panel.colMap,
+    rowMap: panel.rowMap,
   };
 }
 

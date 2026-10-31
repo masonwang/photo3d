@@ -412,7 +412,9 @@ export function addBaseMesh(panel, curve, baseHeightMm = 2, baseDepthMm = 2, rib
             ]
         },
         gridWidth: panel.gridWidth,
-        gridHeight: panel.gridHeight
+        gridHeight: panel.gridHeight,
+        colMap: panel.colMap,
+        rowMap: panel.rowMap
     };
 }
 export function updateFrontZ(positions, h, borderMm, _pixelMm, minZ, maxZ) {

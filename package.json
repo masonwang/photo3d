@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "serve": "node serve.mjs",
     "start": "node build.mjs && node serve.mjs",
-    "test": "node --experimental-strip-types tests/verify-engine.mjs && node --experimental-strip-types tests/verify.mjs && python3 verify_stl.py",
+    "test": "node --experimental-strip-types tests/verify-engine.mjs && node --experimental-strip-types tests/verify.mjs && node --experimental-strip-types tests/verify-curved.mjs && python3 verify_stl.py",
     "build:vite": "tsc --noEmit && vite build",
     "dev:vite": "vite"
   },

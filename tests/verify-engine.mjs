@@ -4,7 +4,9 @@
  * verify.mjs; the DOM/three.js modules are exercised in the browser.)
  */
 import { ParamStore, HOT_KEYS, COLD_KEYS, defaultParams } from '../src/store.ts';
-import { rgbaToLuminance, resampleRgba } from '../src/image-processor.ts';
+import {
+  rgbaToLuminance, resampleRgba, computeFocusMap, resampleFloat32Focused, resampleRgbaFocused,
+} from '../src/image-processor.ts';
 
 let pass = 0;
 let fail = 0;
@@ -236,6 +238,42 @@ console.log('\n=== resample ===');
   check('non-square resample target width', nsqOut.width === 2);
   check('non-square resample target height', nsqOut.height === 4);
   check('non-square resample data length', nsqOut.data.length === 2 * 4 * 4);
+}
+
+// ---------- face-focus sampling maps ----------
+console.log('\n=== face-focus sampling maps ===');
+{
+  const n = 41;
+  const map = computeFocusMap(n, 0.25, 0.5, 4);
+  check('focus map length = n', map.length === n);
+  check('focus map spans 0..1', map[0] === 0 && approx(map[n - 1], 1), `got ${map[0]}..${map[n - 1]}`);
+  let mono = true;
+  for (let i = 1; i < n; i++) if (map[i] <= map[i - 1]) mono = false;
+  check('focus map strictly increasing', mono);
+
+  // Inside [0.25, 0.5] cells are density-times smaller than outside.
+  const steps = [];
+  for (let i = 1; i < n; i++) steps.push({ mid: (map[i] + map[i - 1]) / 2, d: map[i] - map[i - 1] });
+  const inside = steps.find(s => s.mid > 0.3 && s.mid < 0.45).d;
+  const outside = steps.find(s => s.mid > 0.6).d;
+  check('focus region sampled 4x denser', approx(outside / inside, 4, 1e-3), `ratio ${(outside / inside).toFixed(4)}`);
+
+  // Degenerate inputs fall back to a uniform grid.
+  const uni = computeFocusMap(5, 0.6, 0.4, 4);
+  check('inverted region -> uniform map', [0, 0.25, 0.5, 0.75, 1].every((v, i) => approx(uni[i], v)));
+  const flat = computeFocusMap(5, 0.2, 0.8, 1);
+  check('density 1 -> uniform map', [0, 0.25, 0.5, 0.75, 1].every((v, i) => approx(flat[i], v)));
+
+  // Uniform maps make the focused resamplers reproduce the source exactly.
+  const src = new Float32Array([0, 1, 2, 3, 4, 5]); // 3x2
+  const out = resampleFloat32Focused(src, 3, 2, computeFocusMap(3, 0, 0, 1), computeFocusMap(2, 0, 0, 1));
+  check('uniform-map float resample is identity', out.every((v, i) => approx(v, src[i])), `got [${Array.from(out)}]`);
+  const half = resampleFloat32Focused(src, 3, 2, new Float32Array([0.25]), new Float32Array([0.5]));
+  check('focused float resample is bilinear', approx(half[0], 2.0), `got ${half[0]}`); // (0.5, 0.5) of [0,1,2;3,4,5]
+  const rgba = { width: 2, height: 1, data: new Uint8ClampedArray([0, 0, 0, 255, 200, 100, 50, 255]) };
+  const mid = resampleRgbaFocused(rgba, 1, 1, new Float32Array([0.5]), new Float32Array([0]));
+  check('focused RGBA resample is bilinear', mid.data[0] === 100 && mid.data[1] === 50 && mid.data[3] === 255,
+    `got [${Array.from(mid.data)}]`);
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} — engine checks (${pass} passed, ${fail} failed)`);

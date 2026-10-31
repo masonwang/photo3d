@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A from-scratch photo → lithophane converter. A browser app that turns a photo into a print-ready binary STL: pixel brightness (or AI-estimated depth) becomes relief height (dark = thick, bright = thin). All pipeline logic is hand-written; Three.js is used **only** for the 3D preview; Transformers.js is used **only** for optional AI depth estimation.
+A from-scratch photo → lithophane converter. A browser app that turns a photo into a print-ready binary STL: pixel brightness (or AI-estimated depth) becomes relief height (dark = thick, bright = thin). Two shapes ship, picked from the Shape dropdown (`SHAPES` in `ui.ts`): **Curve** (a cylindrical arc panel, 10–150°) and **Lamp** (a full 360° cylinder). All pipeline logic is hand-written; Three.js is used **only** for the 3D preview; Transformers.js is used **only** for the optional AI models (depth estimation and face detection).
+
+Deployed to GitHub Pages at `mdxus.com` (`.github/workflows/deploy.yml` runs `npm run build` and publishes `dist/` on every push to `main`).
 
 ## Commands
 
@@ -18,12 +20,13 @@ npm test           # full verification suite (engine + mesh/STL + independent Nu
 Running one test layer:
 
 ```bash
-node --experimental-strip-types tests/verify-engine.mjs   # store + image-processor units
-node --experimental-strip-types tests/verify.mjs          # mesh + STL + integration; writes tests/*.stl
+node --experimental-strip-types tests/verify-engine.mjs   # store + image-processor units (incl. face-focus maps)
+node --experimental-strip-types tests/verify.mjs          # flat buildMesh + STL + integration; writes tests/test_*border.stl, test_integration.stl
+node --experimental-strip-types tests/verify-curved.mjs   # curved/lamp/focus/base + hot/cold parity; writes tests/test_curved*.stl, test_lamp.stl
 python3 verify_stl.py                                     # independent geometry checks on tests/*.stl
 ```
 
-There is no per-case test runner; each `verify*` file is a flat script that prints `OK`/`FAIL` lines and exits non-zero on failure. `verify.mjs` must run before `verify_stl.py` because it produces the STL artifacts the Python checks read.
+There is no per-case test runner; each `verify*` file is a flat script that prints `OK`/`FAIL` lines and exits non-zero on failure. Both `verify.mjs` and `verify-curved.mjs` must run before `verify_stl.py` because they produce the STL artifacts the Python checks read. `EXPECTED` in `verify_stl.py` hard-codes each artifact's radius/thickness — keep it in sync with the parameters in the JS tests.
 
 Optional bundler path (requires `npm install` — registry access needed): `npm run build:vite`, `npm run dev:vite`.
 
@@ -34,6 +37,7 @@ The primary build is **zero-dependency**. `build.mjs` transpiles TypeScript with
 - Requires **Node 22.6+** (for `stripTypeScriptTypes`). Tests run via `node --experimental-strip-types`.
 - `preview.ts` uses parameter properties (`constructor(private container: ...)`), which need transform mode — do not assume plain type-stripping is enough.
 - three.js and `@huggingface/transformers` are never installed locally; both load at runtime from CDN via the import map. Keep bare specifiers in source — the import-map rewrite in `build.mjs` depends on this, so don't convert them to relative paths.
+- Do **not** add other runtime CDN/script loads. New features use native browser APIs or the two import-map deps (e.g. HEIC decoding uses `createImageBitmap` / `ImageDecoder` / `<img>` fallbacks, not a JS decoder library).
 - The build cannot delete `dist/` on some mounts (EPERM); `cleanDist()` falls back to overwriting in place.
 
 ## Architecture
@@ -42,77 +46,88 @@ The primary build is **zero-dependency**. `build.mjs` transpiles TypeScript with
 
 When the user opens a photo file, `main.ts` orchestrates these steps in order:
 
-1. **Decode** — `decodeImageToRgba(file)` draws the image into an offscreen `<canvas>` and reads back raw RGBA pixels into an `Rgba` object (width, height, Uint8ClampedArray). The original decoded result is saved as `originalRgba` / `originalBlob` and never mutated.
-2. **Crop** (`crop.ts`) — `showCropModal()` is called immediately after decode. The user can drag-select a region on a canvas preview or click "Use Full Image." On confirm, `cropRgba()` copies the selected pixel rect into a new `Rgba` and re-encodes it as a PNG `Blob`; both become the active `sourceRgba` / `sourceBlob`. On skip, the originals pass through unchanged. The "Crop" toolbar button calls `openCropModal()` again at any time to re-crop from the original (not the already-cropped image).
-3. **Depth estimation** *(optional, AI path)* — if AI Depth is enabled, `estimateDepth(sourceBlob)` is awaited; the result is cached as `lastRawDepth`. Failure silently falls back to the photo path.
-4. **Luminance derivation** — `deriveLuminance(gridW, gridH)` in `main.ts` picks either the AI or photo path:
-   - *AI path*: bilinear-resample `lastRawDepth` to the grid size, optionally blend with greyscale photo (`depthBlend` slider), then pass through `applyImageParams`.
-   - *Photo path*: nearest-neighbor resample `sourceRgba` to the grid size, then `rgbaToLuminance` (Rec.709 greyscale + `applyImageParams`).
-5. **Mesh build** — `buildCurvedMesh(lum, params)` + `addBaseMesh(...)` produce the watertight triangle mesh (see Five-stage pipeline below).
-6. **Preview** — `preview.setMesh(mesh)` hands the geometry to Three.js for display.
-7. **Export** — on "Download STL", `meshToBinaryStl(lastMesh)` applies the vertical-orientation transform and writes a binary STL file; the browser triggers a download.
+1. **Decode** — `decodeImageToRgba(file)` draws the image into an offscreen `<canvas>` and reads back raw RGBA pixels into an `Rgba` object (width, height, Uint8ClampedArray). HEIC/HEIF files go through `bitmapForHeic` (Safari native → `ImageDecoder` → `<img>` fallback). The original decoded result is saved as `originalRgba` / `originalBlob` and never mutated.
+2. **Crop** (`crop.ts`) — `showCropModal()` is called immediately after decode. The user can drag-select a region (mouse or touch), click "Use Full Image," or cancel. On confirm, `cropRgba()` copies the selected pixel rect into a new `Rgba` and re-encodes it as a PNG `Blob`; both become the active `sourceRgba` / `sourceBlob`. On skip, the originals pass through unchanged. The "Crop" toolbar button calls `openCropModal()` again at any time to re-crop from the original (not the already-cropped image).
+3. **Face detection** (`proceedWithSource` → `runFaceDetection`) — always runs. `detectFaceRegions()` finds `person` boxes and keeps the top 38% of each as the head region; results are stored normalized in `lastFaceRegions`. Failure or no people → empty list → uniform grid.
+4. **Depth estimation** *(optional, AI path)* — if AI Depth is enabled, `estimateDepth(sourceBlob)` is awaited; the result is cached as `lastRawDepth`. Failure silently falls back to the photo path.
+5. **Focus maps** — `buildFocusMaps(gridW, gridH)` takes the union bbox of all face regions and builds `colMap` / `rowMap` with `computeFocusMap(..., density 5)`: non-uniform grid → source-coordinate mappings that put 5× more grid cells per unit width inside the face band. `null` when no faces were found.
+6. **Luminance derivation** — `deriveLuminance(gridW, gridH, focus)` in `main.ts` picks either the AI or photo path:
+   - *AI path*: resample `lastRawDepth` to the grid (`resampleFloat32Bilinear`, or `resampleFloat32Focused` with focus maps), optionally blend with greyscale photo (`depthBlend` slider), then pass through `applyImageParams`.
+   - *Photo path*: resample `sourceRgba` to the grid (nearest-neighbor `resampleRgba`, or bilinear `resampleRgbaFocused` with focus maps), then `rgbaToLuminance` (Rec.709 greyscale + `applyImageParams`).
+7. **Mesh build** — `buildCurvedMesh(lum, params, colMap, rowMap)` builds the panel; `addBaseMesh(...)` appends the stability base.
+8. **Preview** — `preview.setMesh(mesh)` hands the geometry to Three.js; `setLightCenter` / `setIsLamp` position the backlight.
+9. **Export** — on "Download STL", `meshToBinaryStl(lastMesh)` applies the vertical-orientation transform and writes a binary STL file; the browser triggers a download.
 
-Parameter changes after load are routed through the hot/cold paths (see below) without re-running steps 1–3.
+Parameter changes after load are routed through the hot/cold paths (see below) without re-running steps 1–4.
 
-### Five-stage pipeline
+### Pipeline modules
 
-`source image → [depth-estimator | image-processor] → mesh-generator → stl-writer`, orchestrated by `main.ts`:
+`source image → [face-detector] → [depth-estimator | image-processor] → mesh-generator → stl-writer`, orchestrated by `main.ts`:
 
-1. **`depth-estimator.ts`** *(optional, AI path)* — source Blob → `Luminance` depth map in [0,1] via Depth Anything v2 Small (Transformers.js, runs client-side on WebGPU or WASM). Higher value = closer to camera. A singleton pipeline is lazy-loaded on first use; model weights (~25 MB quantized) are cached by the browser after first download. Output feeds `applyImageParams()` just like the photo path.
-2. **`image-processor.ts`** — RGBA pixels → `Float32Array` luminance buffer in [0,1]. Chain: grayscale (Rec.709) → `applyImageParams`. Exports:
+1. **`face-detector.ts`** — canvas → head regions in source pixels, via YOLOS-tiny (`Xenova/yolos-tiny`, COCO object detection, Transformers.js). Singleton pipeline, lazy-loaded; threshold 0.35.
+2. **`depth-estimator.ts`** *(optional, AI path)* — source Blob → `Luminance` depth map in [0,1] via Depth Anything v2 Small (Transformers.js, runs client-side on WebGPU or WASM). Higher value = closer to camera. A singleton pipeline is lazy-loaded on first use; model weights (~25 MB quantized) are cached by the browser after first download. Output feeds `applyImageParams()` just like the photo path.
+3. **`image-processor.ts`** — RGBA pixels → `Float32Array` luminance buffer in [0,1]. Exports:
    - `rgbaToLuminance(src, p)` — full photo path (grayscale + image ops).
    - `applyImageParams(buf, W, H, p)` — image-adjustment chain only (mirror → invert → brightness → contrast → gamma → smoothing); shared by both the photo path and the AI depth path.
-   - `resampleFloat32(src, srcW, srcH, dstW, dstH)` — nearest-neighbor resample for float32 depth maps.
-   - `resampleRgba` / `decodeImageToRgba` — RGBA helpers; `decodeImageToRgba` is the only browser-coupled function.
-3. **`mesh-generator.ts`** — luminance buffer → watertight indexed triangle mesh (flat `positions` + `indices`, BufferGeometry-ready). Builds front relief surface, flat back plate, side walls, and an optional flat border. Winding is CCW-outward everywhere.
-4. **`stl-writer.ts`** — indexed mesh → binary STL `ArrayBuffer`. Hand-written `DataView` encoder; recomputes face normals from vertex order. Applies a **vertical-orientation transform** at export time (see below).
+   - `resampleFloat32` (nearest) / `resampleFloat32Bilinear` — float32 depth-map resampling.
+   - `computeFocusMap`, `resampleRgbaFocused`, `resampleFloat32Focused` — face-focus non-uniform sampling.
+   - `resampleRgba` / `rgbaToGrey` / `decodeImageToRgba` — RGBA helpers; `decodeImageToRgba` is the only browser-coupled function.
+4. **`mesh-generator.ts`** — luminance buffer → watertight indexed triangle mesh (flat `positions` + `indices`, BufferGeometry-ready). Winding is CCW-outward everywhere.
+   - `buildCurvedMesh` — **what the app uses.** Front relief grid on an outer cylinder of radius `R + relief`, smooth back grid at radius `R = widthMm / arcRad`, top/bottom walls, and left/right walls for arcs. `arcDeg >= 360` builds a closed tube (Lamp) with no side walls. Optional `colMap`/`rowMap` place columns/rows non-uniformly (column map ignored for the full cylinder).
+   - `addBaseMesh` — appends the stability base behind the panel: a bar along the arc in the top `baseHeightMm` strip (mesh `y = maxY`, which becomes the build-plate side in the STL), plus vertical ribs (`baseTabWidthMm` wide, evenly spaced ≥ 30 mm apart). The Lamp gets rings at both ends and no ribs. `baseExtendMm` is the radial depth; 0 disables the base.
+   - `updateFrontCurved` — hot-path rewrite of front-grid X/Z.
+   - `buildMesh` / `updateFrontZ` — the original **flat** panel and its hot path. No longer reachable from the UI; kept and still covered by `verify.mjs`.
+5. **`stl-writer.ts`** — indexed mesh → binary STL `ArrayBuffer`. Hand-written `DataView` encoder; recomputes face normals from vertex order. Applies a **vertical-orientation transform** at export time (see below). `appendBaseSolidToStl` (a flat box base in STL space) is currently unused.
 
 ### Vertical print orientation
 
-The mesh is generated with the lithophane **lying flat in the XY plane** (X = width, Y = height, Z = thickness). The STL writer applies a coordinate transform at export so the file arrives in slicers already standing upright:
+The mesh is generated **lying in the XY plane** (X = width/chord, Y = height, Z = thickness/depth toward the viewer; curved panels bulge toward +Z around an axis at `x = 0, z = −R`). The STL writer applies a coordinate transform at export so the file arrives in slicers already standing upright:
 
 ```
 mesh coords  →  STL coords
 (x, y, z)   →  (x, z, maxY − y)
 ```
 
-Effect: X stays (width); Y becomes thickness (was Z); Z becomes height (was Y, flipped). The panel's top edge (y = maxY in mesh space) lands at z = 0 in the STL, sitting on the build plate. Printing vertically produces better lithophane quality because FDM layer lines run parallel to the light-transmission axis rather than across it.
+Effect: X stays (width); Y becomes thickness (was Z); Z becomes height (was Y, flipped). The panel's top edge (y = maxY in mesh space), where the base bar sits, lands at z = 0 in the STL, on the build plate. Printing vertically produces better lithophane quality because FDM layer lines run parallel to the light-transmission axis rather than across it.
 
-The 3D **preview always shows the flat (mesh) orientation** — only the downloaded STL is vertical. The transform determinant is +1, so triangle winding is preserved without any extra adjustment.
+The 3D **preview always shows the mesh orientation** — only the downloaded STL is vertical. The transform determinant is +1, so triangle winding is preserved without any extra adjustment.
 
-### Hot / cold / free path — the central design idea
+### Hot / cold path — the central design idea
 
-`store.ts` partitions every parameter into `HOT_KEYS`, `COLD_KEYS`, `FREE_KEYS`. `main.ts` subscribes a different handler to each set:
+`store.ts` partitions parameters into `HOT_KEYS` and `COLD_KEYS` (`asciiStl` is in neither). `main.ts` subscribes a different handler to each set:
 
-- **Hot** (thickness, gamma, brightness, contrast, mirror, invert, smoothing): re-derive luminance and rewrite only the front-grid Z values in place via `updateFrontZ` — no mesh rebuild. Instant. Works in both photo mode and AI depth mode (cached raw depth is re-processed via `applyImageParams`).
-- **Cold** (resolution, border): structural change → debounced (~150ms) full `buildMesh`.
-- **Free** (width): currently routed as cold for v1.
+- **Hot** (min/max thickness, gamma, brightness, contrast, mirror, invert, smoothing): re-derive luminance and rewrite only the front-grid vertices in place via `updateFrontCurved` — no mesh rebuild. Instant. Works in both photo mode and AI depth mode (cached raw depth is re-processed via `applyImageParams`).
+- **Cold** (width, height, arc angle, resolution, border, base height/depth/rib width): structural change → debounced (~150ms) full `buildAndShow()`.
+
+Switching shape calls `store.setMany(shape.defaults)`, which fires the cold subscription.
 
 The **AI Depth toggle** (`useDepthAI` in `main.ts`) sits outside the store — it is local state with its own async flow. Switching it on triggers `estimateDepth()` → caches `lastRawDepth` → rebuilds. The `sourceBlob` (original File) is kept alongside `sourceRgba` so the estimator always receives the full-resolution image regardless of the grid resolution setting.
 
-When editing the mesh, **`buildMesh` and `updateFrontZ` must produce identical geometry**. Both call the shared `reliefZ()` helper — keep it that way, or the hot and cold paths will silently disagree.
+When editing the mesh, **`buildCurvedMesh` and `updateFrontCurved` must produce identical front-grid geometry** (likewise `buildMesh` / `updateFrontZ`). All of them call the shared `reliefZ()` helper — keep it that way, or the hot and cold paths will silently disagree. `verify-curved.mjs` checks this parity, including after `addBaseMesh`.
 
 ### Mesh invariants (do not break)
 
-- `reliefZ()` clamps the heightmap's **outermost ring to `minZ` when a border is present**. Without this, a dark edge pixel reaches `maxZ` and coincides with the border's inner-ring vertex → zero-area triangles + welded-but-separate vertices that break manifoldness in slicers. This bug is invisible to index-based checks; only the coordinate-dedup verifier catches it.
-- The front grid occupies the **first `W*H` vertices** of the positions buffer. `updateFrontZ` relies on this layout.
-- Output must stay watertight, consistently wound, single closed manifold (Euler χ = 2).
+- `reliefZ()` clamps the heightmap's **outermost ring to `minZ` when a border is present**. Without this, a dark edge pixel reaches `maxZ` and, on the flat mesh, coincides with the border's inner-ring vertex → zero-area triangles + welded-but-separate vertices that break manifoldness in slicers. This bug is invisible to index-based checks; only the coordinate-dedup verifier catches it.
+- The front grid occupies the **first `W*H` vertices** of the positions buffer (curved: back grid is the next `W*H`). `updateFrontCurved` / `updateFrontZ` rely on this layout, and `addBaseMesh` only appends after it.
+- `addBaseMesh` must carry `colMap` / `rowMap` through to the returned mesh: `main.ts` hot-updates `lastMesh` (panel + base) using `lastMesh.colMap`, and a missing map silently moves face-focused columns back to uniform spacing.
+- The panel must stay watertight, consistently wound, and a single closed shell: Euler χ = 2 for arcs, χ = 0 for the Lamp tube.
+- The base is a **union of separate closed hexahedra** that overlap/touch the panel and each other (slicers union them). It is not part of the panel's manifold, so its STLs are not fed to `verify_stl.py` (coordinate dedup would weld the touching shells); `verify-curved.mjs` checks each shell by index instead.
 
 ### Verification strategy
 
 Two **independent** implementations check the mesh, by design:
 
-- `tests/verify.mjs` — index-based topology checks (shares the JS mesh data structures).
-- `verify_stl.py` — reads raw STL bytes, dedups vertices by quantized coordinates, re-derives watertightness / winding / signed volume / Euler number with NumPy.
+- `tests/verify.mjs` / `tests/verify-curved.mjs` — index-based topology checks (share the JS mesh data structures), plus dimension, radius, focus-map, base and hot/cold-parity checks.
+- `verify_stl.py` — reads raw STL bytes, dedups vertices by quantized coordinates, re-derives watertightness / winding / degenerate triangles / signed volume / Euler number with NumPy, plus a thickness (flat) or radial-shell (curved) bound.
 
-The Python verifier exists specifically to catch geometry bugs the index-based checks are blind to (e.g. coincident vertices). When changing `mesh-generator.ts`, both must pass — a green `verify.mjs` alone is not sufficient.
+The Python verifier exists specifically to catch geometry bugs the index-based checks are blind to (e.g. coincident vertices). When changing `mesh-generator.ts`, both must pass — a green JS run alone is not sufficient.
 
 ### Preview (`preview.ts`)
 
-Three.js scene with `OrbitControls`, render-on-demand (only renders after a change, not a continuous loop), three render modes (lit / backlit `MeshPhysicalMaterial` with transmission / wireframe), and view presets. `setMesh` is the cold path (new geometry); `notifyZUpdated` is the hot path (flags the existing position attribute dirty + recomputes normals).
+Three.js scene with `OrbitControls`, render-on-demand (only renders after a change, not a continuous loop), three render modes (lit / backlit custom `ShaderMaterial` that simulates light transmission through the relief, with adjustable controls / wireframe), view presets, a scale bar, and a triangle-count dims overlay. `setMesh` is the cold path (new geometry); `notifyZUpdated` is the hot path (flags the existing position attribute dirty + recomputes normals).
 
 ## Untested surface
 
-`preview.ts`, `main.ts`, `depth-estimator.ts`, and the DOM parts of `image-processor.ts`/`ui.ts` require a real browser and are not covered by the headless suite — they are only syntax-checked by the build. Changes there need manual verification in the browser.
+`preview.ts`, `main.ts`, `crop.ts`, `depth-estimator.ts`, `face-detector.ts`, and the DOM parts of `image-processor.ts`/`ui.ts` require a real browser and are not covered by the headless suite — they are only syntax-checked by the build. Changes there need manual verification in the browser.
 
-`depth-estimator.ts` additionally requires network access (HuggingFace Hub) for the first model download. The `applyImageParams` and `resampleFloat32` functions exported from `image-processor.ts` are pure and could be added to the headless test suite if needed.
+`depth-estimator.ts` and `face-detector.ts` additionally require network access (HuggingFace Hub) for the first model download.

@@ -11,11 +11,15 @@ Checks per file:
   - watertight   : every undirected edge shared by exactly 2 triangles
   - winding      : every directed half-edge used exactly once
   - degenerate   : no zero-area triangles
-  - bounding box : Y extent matches expected max thickness (STL is vertical: X=width, Y=thickness, Z=height)
+  - bounding box : flat panels — Y extent matches expected max thickness
+                   (STL is vertical: X=width, Y=thickness, Z=height)
+  - radial shell : curved panels/lamp — every vertex lies between radius R and
+                   R + maxThickness of the cylinder axis (STL x=0, y=-R, along Z)
   - volume       : signed volume (divergence theorem) is positive => closed,
                    outward-facing, consistently wound
-  - Euler number : V - E + F == 2 (sphere topology, i.e. one closed shell)
+  - Euler number : V - E + F == expected (2 for a panel, 0 for the lamp tube)
 """
+import math
 import struct
 import sys
 from pathlib import Path
@@ -25,10 +29,15 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 TESTS = HERE / "tests"
 
+# Keep in sync with the parameters in tests/verify.mjs and tests/verify-curved.mjs.
 EXPECTED = [
-    {"name": "test_no_border.stl", "expected_max_z_mm": 3.0},
-    {"name": "test_with_border.stl", "expected_max_z_mm": 3.0},
-    {"name": "test_integration.stl", "expected_max_z_mm": 3.0},
+    {"name": "test_no_border.stl", "y_extent_mm": 3.0},
+    {"name": "test_with_border.stl", "y_extent_mm": 3.0},
+    {"name": "test_integration.stl", "y_extent_mm": 3.0},
+    {"name": "test_curved.stl", "shell": (60 / (math.pi / 2), 3.0)},
+    {"name": "test_curved_border.stl", "shell": (50 / (2 * math.pi / 3), 3.0)},
+    {"name": "test_curved_focus.stl", "shell": (60 / (math.pi / 2), 3.0)},
+    {"name": "test_lamp.stl", "shell": (50.0, 3.0), "chi": 0},
 ]
 
 
@@ -74,7 +83,7 @@ def dedup_vertices(tris):
     return verts, faces
 
 
-def check(path: Path, expected_max_z_mm: float) -> bool:
+def check(path: Path, y_extent_mm=None, shell=None, chi_expected=2) -> bool:
     print(f"\n=== {path.name} ===")
     if not path.exists():
         print(f"  MISSING: {path}")
@@ -144,11 +153,22 @@ def check(path: Path, expected_max_z_mm: float) -> bool:
     mx = verts.max(axis=0)
     ext = mx - mn
     print(f"  extents     : {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} mm")
-    if abs(ext[1] - expected_max_z_mm) > 0.05:
-        print(f"  y extent    : FAIL (expected ~{expected_max_z_mm}, got {ext[1]:.3f})")
-        ok = False
-    else:
-        print(f"  y extent    : OK (~{expected_max_z_mm} mm)")
+    if y_extent_mm is not None:
+        if abs(ext[1] - y_extent_mm) > 0.05:
+            print(f"  y extent    : FAIL (expected ~{y_extent_mm}, got {ext[1]:.3f})")
+            ok = False
+        else:
+            print(f"  y extent    : OK (~{y_extent_mm} mm)")
+
+    # --- Radial shell (curved panels) ---
+    if shell is not None:
+        R, t_max = shell
+        r = np.hypot(verts[:, 0], verts[:, 1] + R)
+        if r.min() < R - 1e-3 or r.max() > R + t_max + 1e-3:
+            print(f"  radial shell: FAIL (r {r.min():.3f}..{r.max():.3f}, expected {R:.3f}..{R + t_max:.3f})")
+            ok = False
+        else:
+            print(f"  radial shell: OK (r {r.min():.3f}..{r.max():.3f} mm)")
 
     # --- Signed volume (divergence theorem) ---
     # V = (1/6) * sum( v0 . (v1 x v2) ). Positive => closed & outward-wound.
@@ -161,11 +181,12 @@ def check(path: Path, expected_max_z_mm: float) -> bool:
 
     # --- Euler characteristic ---
     chi = V - E + F
-    if chi != 2:
-        print(f"  euler chi   : FAIL ({chi}, expected 2 for one closed shell)")
+    if chi != chi_expected:
+        print(f"  euler chi   : FAIL ({chi}, expected {chi_expected})")
         ok = False
     else:
-        print("  euler chi   : OK (2 — single closed manifold)")
+        kind = "single closed manifold" if chi == 2 else "closed tube"
+        print(f"  euler chi   : OK ({chi} — {kind})")
 
     return ok
 
@@ -174,7 +195,12 @@ def main():
     all_ok = True
     for spec in EXPECTED:
         try:
-            all_ok &= check(TESTS / spec["name"], spec["expected_max_z_mm"])
+            all_ok &= check(
+                TESTS / spec["name"],
+                y_extent_mm=spec.get("y_extent_mm"),
+                shell=spec.get("shell"),
+                chi_expected=spec.get("chi", 2),
+            )
         except Exception as exc:  # noqa: BLE001
             print(f"  EXCEPTION: {exc}")
             all_ok = False
