@@ -464,11 +464,51 @@ export function mountControls(host, store, onShapeChange) {
     });
     resetWrap.appendChild(resetBtn);
     host.appendChild(resetWrap);
-    const contact = document.createElement('a');
-    contact.className = 'contact-link';
-    contact.href = 'mailto:leiwangtalk@gmail.com?subject=' + encodeURIComponent('Photo → Lithophane feedback');
-    contact.textContent = 'Contact us';
-    host.appendChild(contact);
+    const contactWrap = document.createElement('div');
+    contactWrap.className = 'contact';
+    const contactBtn = document.createElement('button');
+    contactBtn.type = 'button';
+    contactBtn.className = 'contact-link';
+    contactBtn.textContent = 'Contact us';
+    contactBtn.setAttribute('aria-expanded', 'false');
+    contactWrap.appendChild(contactBtn);
+    let addrRow = null;
+    contactBtn.addEventListener('click', ()=>{
+        if (addrRow) {
+            addrRow.hidden = !addrRow.hidden;
+            contactBtn.setAttribute('aria-expanded', String(!addrRow.hidden));
+            return;
+        }
+        const email = [
+            'leiwangtalk',
+            'gmail.com'
+        ].join('@');
+        addrRow = document.createElement('div');
+        addrRow.className = 'contact-address';
+        const addr = document.createElement('a');
+        addr.href = `mailto:${email}?subject=` + encodeURIComponent('Photo → Lithophane feedback');
+        addr.textContent = email;
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'contact-copy';
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', async ()=>{
+            try {
+                await navigator.clipboard.writeText(email);
+                copyBtn.textContent = 'Copied';
+            } catch  {
+                getSelection()?.selectAllChildren(addr);
+                copyBtn.textContent = 'Press ⌘C';
+            }
+            window.setTimeout(()=>{
+                copyBtn.textContent = 'Copy';
+            }, 1500);
+        });
+        addrRow.append(addr, copyBtn);
+        contactWrap.appendChild(addrRow);
+        contactBtn.setAttribute('aria-expanded', 'true');
+    });
+    host.appendChild(contactWrap);
     select.addEventListener('change', ()=>{
         const shape = SHAPES.find((s)=>s.id === select.value) ?? SHAPES[0];
         currentShape = shape;

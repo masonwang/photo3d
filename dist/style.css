@@ -143,13 +143,34 @@ html, body {
   .selfie-btn { display: inline-block; }
 }
 
-.contact-link {
-  display: block;
+.contact {
   margin-top: 8px;
   font-size: 12px;
   color: var(--text-3);
 }
+.contact-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--text-3);
+  text-decoration: underline;
+}
 .contact-link:hover { color: var(--accent); }
+.contact-address a { color: var(--text-2); overflow-wrap: anywhere; }
+.contact-address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.contact-copy {
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  user-select: none;
+}
+.contact-copy:hover { border-color: var(--accent); color: var(--accent); }
 
 .preview-wrap {
   position: relative;

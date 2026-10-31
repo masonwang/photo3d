@@ -389,11 +389,52 @@ export function mountControls(
 
   // ── Contact link ──────────────────────────────────────────────────────────
 
-  const contact = document.createElement('a');
-  contact.className = 'contact-link';
-  contact.href = 'mailto:leiwangtalk@gmail.com?subject=' + encodeURIComponent('Photo → Lithophane feedback');
-  contact.textContent = 'Contact us';
-  host.appendChild(contact);
+  // "Contact us" reveals the address on click (it isn't in the page until
+  // then, and is assembled at click time to keep it out of plain-text
+  // scrapes). The revealed address is a mailto link — which only works when
+  // the visitor has a mail app set up — with a Copy button as the fallback.
+  const contactWrap = document.createElement('div');
+  contactWrap.className = 'contact';
+  const contactBtn = document.createElement('button');
+  contactBtn.type = 'button';
+  contactBtn.className = 'contact-link';
+  contactBtn.textContent = 'Contact us';
+  contactBtn.setAttribute('aria-expanded', 'false');
+  contactWrap.appendChild(contactBtn);
+
+  let addrRow: HTMLElement | null = null;
+  contactBtn.addEventListener('click', () => {
+    if (addrRow) {
+      addrRow.hidden = !addrRow.hidden;
+      contactBtn.setAttribute('aria-expanded', String(!addrRow.hidden));
+      return;
+    }
+    const email = ['leiwangtalk', 'gmail.com'].join('@');
+    addrRow = document.createElement('div');
+    addrRow.className = 'contact-address';
+    const addr = document.createElement('a');
+    addr.href = `mailto:${email}?subject=` + encodeURIComponent('Photo → Lithophane feedback');
+    addr.textContent = email;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'contact-copy';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(email);
+        copyBtn.textContent = 'Copied';
+      } catch {
+        // Clipboard API unavailable/blocked: select the text so ⌘C / Ctrl+C works.
+        getSelection()?.selectAllChildren(addr);
+        copyBtn.textContent = 'Press ⌘C';
+      }
+      window.setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+    });
+    addrRow.append(addr, copyBtn);
+    contactWrap.appendChild(addrRow);
+    contactBtn.setAttribute('aria-expanded', 'true');
+  });
+  host.appendChild(contactWrap);
 
   // ── Shape change ──────────────────────────────────────────────────────────
 
