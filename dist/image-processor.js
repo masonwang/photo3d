@@ -131,6 +131,29 @@ export async function decodeImageToRgba(source) {
         data: img.data
     };
 }
+export function renderTextMask(text, cols, rows) {
+    const canvas = document.createElement('canvas');
+    canvas.width = cols;
+    canvas.height = rows;
+    const ctx = canvas.getContext('2d', {
+        willReadFrequently: true
+    });
+    const font = (px)=>`bold ${px}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    let px = rows / 1.5 / 0.72;
+    ctx.font = font(px);
+    const maxW = cols * 0.94;
+    const w = ctx.measureText(text).width;
+    if (w > maxW) px *= maxW / w;
+    ctx.font = font(px);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, cols / 2, rows / 2);
+    const a = ctx.getImageData(0, 0, cols, rows).data;
+    const mask = new Float32Array(cols * rows);
+    for(let k = 0; k < mask.length; k++)mask[k] = a[k * 4 + 3] / 255;
+    return mask;
+}
 export function resampleRgba(src, targetW, targetH) {
     if (src.width === targetW && src.height === targetH) return src;
     const out = new Uint8ClampedArray(targetW * targetH * 4);

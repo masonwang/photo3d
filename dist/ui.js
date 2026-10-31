@@ -1,53 +1,61 @@
 import { ParamStore } from './store.js';
 export const SHAPES = [
     {
-        id: 'curve',
-        name: 'Curve',
+        id: 'nametag',
+        name: 'Name tag',
         shapeGroups: [
             {
-                title: 'Geometry',
+                title: 'Name tag',
                 controls: [
+                    {
+                        kind: 'text',
+                        key: 'tagName',
+                        label: 'Name',
+                        placeholder: 'Your name',
+                        maxLength: 24
+                    },
                     {
                         kind: 'range',
                         key: 'widthMm',
                         label: 'Width',
-                        min: 30,
-                        max: 250,
+                        min: 25,
+                        max: 80,
                         step: 1,
                         format: (v)=>`${v.toFixed(0)} mm`
                     },
                     {
                         kind: 'range',
-                        key: 'heightMm',
-                        label: 'Height',
-                        min: 0,
-                        max: 300,
-                        step: 1,
-                        format: (v)=>v === 0 ? 'auto' : `${v.toFixed(0)} mm`
+                        key: 'textMm',
+                        label: 'Text size',
+                        min: 4,
+                        max: 14,
+                        step: 0.5,
+                        format: (v)=>`${v.toFixed(1)} mm`
                     },
                     {
                         kind: 'range',
-                        key: 'arcDeg',
-                        label: 'Arc angle',
-                        min: 10,
-                        max: 150,
-                        step: 5,
-                        format: (v)=>`${v.toFixed(0)}°`
+                        key: 'holeMm',
+                        label: 'Hole',
+                        min: 0,
+                        max: 8,
+                        step: 0.5,
+                        format: (v)=>v === 0 ? 'none' : `${v.toFixed(1)} mm`
                     }
                 ]
             }
         ],
         defaults: {
-            widthMm: 100,
-            arcDeg: 90,
+            widthMm: 40,
             heightMm: 0,
-            minThicknessMm: 0.5,
-            maxThicknessMm: 2.0,
-            pixelsPerMm: 4,
-            borderMm: 0,
-            baseExtendMm: 2,
-            baseHeightMm: 2,
-            baseTabWidthMm: 2,
+            minThicknessMm: 0.6,
+            maxThicknessMm: 2.6,
+            pixelsPerMm: 5,
+            borderMm: 2,
+            holeMm: 4,
+            textMm: 7,
+            baseExtendMm: 5,
+            baseHeightMm: 1,
+            baseTabWidthMm: 1.2,
             mirror: false,
             invert: true,
             gamma: 1.0,
@@ -243,6 +251,10 @@ const COMMON_GROUPS = [
     },
     {
         title: 'Base',
+        shapes: [
+            'lamp',
+            'nametag'
+        ],
         controls: [
             {
                 kind: 'range',
@@ -265,11 +277,14 @@ const COMMON_GROUPS = [
             {
                 kind: 'range',
                 key: 'baseTabWidthMm',
-                label: 'Rib width',
-                min: 0,
-                max: 10,
-                step: 0.5,
-                format: (v)=>v === 0 ? 'none' : `${v.toFixed(1)} mm`
+                label: 'Bar width',
+                min: 0.6,
+                max: 4,
+                step: 0.1,
+                format: (v)=>`${v.toFixed(1)} mm`,
+                shapes: [
+                    'nametag'
+                ]
             }
         ]
     },
@@ -291,6 +306,10 @@ export function mountControls(host, store, onShapeChange) {
     const formatFns = new Map();
     const displayFns = new Map();
     let shapeKeys = new Set();
+    const shapeOnlyGroups = [];
+    const showGroupsFor = (id)=>{
+        for (const g of shapeOnlyGroups)g.el.hidden = !g.shapes.includes(id);
+    };
     let currentShape = SHAPES[0];
     function buildControl(c, container, trackSet) {
         const row = document.createElement('div');
@@ -324,6 +343,16 @@ export function mountControls(host, store, onShapeChange) {
             valueEls.set(c.key, valEl);
             formatFns.set(c.key, c.format);
             displayFns.set(c.key, c.toDisplay);
+        } else if (c.kind === 'text') {
+            row.className = 'control-row text';
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = `ctl-${c.key}`;
+            input.value = String(store.get()[c.key] ?? '');
+            if (c.placeholder) input.placeholder = c.placeholder;
+            if (c.maxLength) input.maxLength = c.maxLength;
+            input.addEventListener('input', ()=>store.set(c.key, input.value));
+            row.appendChild(input);
         } else {
             const input = document.createElement('input');
             input.type = 'checkbox';
@@ -332,6 +361,10 @@ export function mountControls(host, store, onShapeChange) {
             input.addEventListener('change', ()=>store.set(c.key, input.checked));
             row.appendChild(input);
         }
+        if (c.kind === 'range' && c.shapes) shapeOnlyGroups.push({
+            el: row,
+            shapes: c.shapes
+        });
         inputEls.set(c.key, row.querySelector('input'));
         trackSet.add(c.key);
         container.appendChild(row);
@@ -340,6 +373,10 @@ export function mountControls(host, store, onShapeChange) {
         for (const g of groups){
             const groupEl = document.createElement('div');
             groupEl.className = 'control-group';
+            if (g.shapes) shapeOnlyGroups.push({
+                el: groupEl,
+                shapes: g.shapes
+            });
             const h3 = document.createElement('h3');
             h3.textContent = g.title;
             groupEl.appendChild(h3);
@@ -352,6 +389,8 @@ export function mountControls(host, store, onShapeChange) {
             const v = store.get()[k];
             if (el.type === 'checkbox') {
                 el.checked = Boolean(v);
+            } else if (el.type === 'text') {
+                el.value = String(v ?? '');
             } else {
                 const displayFn = displayFns.get(k);
                 const displayVal = displayFn ? displayFn(v) : v;
@@ -406,6 +445,7 @@ export function mountControls(host, store, onShapeChange) {
     commonHost.hidden = true;
     const commonKeys = new Set();
     buildGroups(COMMON_GROUPS, commonHost, commonKeys);
+    showGroupsFor(currentShape.id);
     host.appendChild(commonHost);
     customizeBtn.addEventListener('click', ()=>{
         const open = !commonHost.hidden;
@@ -424,6 +464,11 @@ export function mountControls(host, store, onShapeChange) {
     });
     resetWrap.appendChild(resetBtn);
     host.appendChild(resetWrap);
+    const contact = document.createElement('a');
+    contact.className = 'contact-link';
+    contact.href = 'mailto:leiwangtalk@gmail.com?subject=' + encodeURIComponent('Photo → Lithophane feedback');
+    contact.textContent = 'Contact us';
+    host.appendChild(contact);
     select.addEventListener('change', ()=>{
         const shape = SHAPES.find((s)=>s.id === select.value) ?? SHAPES[0];
         currentShape = shape;
@@ -431,6 +476,7 @@ export function mountControls(host, store, onShapeChange) {
             ...shape.defaults
         });
         renderShapeParams(shape);
+        showGroupsFor(shape.id);
         refreshInputs();
         onShapeChange(shape.id);
     });

@@ -471,6 +471,39 @@ function appendHex(
 }
 
 /**
+ * Append one axis-aligned box (a separate closed shell, 8 verts / 12 tris) to
+ * a mesh. Slot order follows appendHex with a = x, lo/hi = y, in/out = z, so
+ * the box's last 8 vertices are [x0|x1] x [y0|y1] x [z0|z1] with the odd slots
+ * at z = max[2] (callers may rewrite those in place).
+ */
+export function appendBoxMesh(
+  mesh: Mesh, min: [number, number, number], max: [number, number, number],
+): Mesh {
+  const [x0, y0, z0] = min, [x1, y1, z1] = max;
+  const pos: number[] = [], idx: number[] = [];
+  appendHex(pos, idx, mesh.vertexCount, [
+    [x0, y0, z0], [x0, y0, z1], [x1, y0, z0], [x1, y0, z1],
+    [x0, y1, z0], [x0, y1, z1], [x1, y1, z0], [x1, y1, z1],
+  ]);
+  const positions = new Float32Array(mesh.positions.length + 24);
+  positions.set(mesh.positions);
+  positions.set(pos, mesh.positions.length);
+  const indices = new Uint32Array(mesh.indices.length + 36);
+  indices.set(mesh.indices);
+  indices.set(idx, mesh.indices.length);
+  const bmin = mesh.bbox.min.map((v, a) => Math.min(v, min[a])) as [number, number, number];
+  const bmax = mesh.bbox.max.map((v, a) => Math.max(v, max[a])) as [number, number, number];
+  return {
+    ...mesh,
+    positions,
+    indices,
+    vertexCount: mesh.vertexCount + 8,
+    triangleCount: mesh.triangleCount + 12,
+    bbox: { min: bmin, max: bmax },
+  };
+}
+
+/**
  * Append a stability base to a curved panel mesh. All geometry follows the
  * cylindrical back surface (outer radius R) and protrudes radially inward to
  * radius R - baseDepthMm, so the print face stays clean and the base hugs the
@@ -643,6 +676,112 @@ export function updateFrontCurved(
       positions[idx + 0] = r * Math.sin(phi);
       // y (idx+1) unchanged — rowMap only affects the cold build, not hot updates
       positions[idx + 2] = r * Math.cos(phi) - R;
+    }
+  }
+}
+
+/**
+ * Build a closed solid from a heightmap restricted to a cell mask — used for
+ * outlines a full rectangular grid can't express (rounded corners, holes).
+ *
+ *   - Vertex grid W x H at `pitchMm`; image row 0 at the top (high Y), same
+ *     convention as buildMesh. Front vertex (i, j) sits at z = thickness[j*W+i].
+ *   - cellMask[(j)*(W-1)+i] = 1 includes the quad between vertices
+ *     (i..i+1, j..j+1). Every included cell gets a front quad and a back quad
+ *     (z = 0); every cell side facing an excluded cell or the grid edge gets a
+ *     vertical wall, so the result is watertight for any mask.
+ *   - The mask must not contain diagonal-only contacts (two included cells
+ *     sharing just a corner) — those make a non-manifold vertex. See
+ *     cleanDiagonalPinches().
+ *
+ * Vertex layout: [0 .. W*H-1] front grid, [W*H .. 2*W*H-1] back grid. Vertices
+ * outside the mask stay in the buffer unreferenced, so the front grid keeps
+ * its fixed W*H layout for hot-path Z updates.
+ */
+export function buildMaskedMesh(
+  W: number, H: number, pitchMm: number,
+  thickness: Float32Array, cellMask: Uint8Array,
+): Mesh {
+  if (W < 2 || H < 2) throw new Error('Heightmap must be at least 2x2');
+  const CW = W - 1, CH = H - 1;
+  const positions = new Float32Array(2 * W * H * 3);
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      const k = j * W + i;
+      const x = i * pitchMm, y = (H - 1 - j) * pitchMm;
+      positions.set([x, y, thickness[k]], k * 3);
+      positions.set([x, y, 0], (W * H + k) * 3);
+    }
+  }
+
+  const back = W * H;
+  const inside = (i: number, j: number) =>
+    i >= 0 && j >= 0 && i < CW && j < CH && cellMask[j * CW + i] === 1;
+  const indices: number[] = [];
+  // Wall under the front half-edge a->b: traverse b->a on the wall, matching
+  // back-face edge a'->b' (the back face runs b'->a').
+  const wall = (a: number, b: number) => {
+    indices.push(b, a, a + back);
+    indices.push(b, a + back, b + back);
+  };
+
+  for (let j = 0; j < CH; j++) {
+    for (let i = 0; i < CW; i++) {
+      if (!inside(i, j)) continue;
+      const v00 = j * W + i, v10 = v00 + 1;
+      const v01 = v00 + W, v11 = v01 + 1;
+      // Front (+Z), same split as buildMesh; back (-Z) is the mirror winding.
+      indices.push(v00, v01, v11, v00, v11, v10);
+      indices.push(v00 + back, v11 + back, v01 + back, v00 + back, v10 + back, v11 + back);
+      // Front half-edges on each side: left v00->v01, bottom v01->v11,
+      // right v11->v10, top v10->v00.
+      if (!inside(i - 1, j)) wall(v00, v01);
+      if (!inside(i, j + 1)) wall(v01, v11);
+      if (!inside(i + 1, j)) wall(v11, v10);
+      if (!inside(i, j - 1)) wall(v10, v00);
+    }
+  }
+
+  // Bounding box over referenced vertices only.
+  const used = new Uint8Array(2 * W * H);
+  for (const v of indices) used[v] = 1;
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < used.length; v++) {
+    if (!used[v]) continue;
+    for (let a = 0; a < 3; a++) {
+      const c = positions[v * 3 + a];
+      if (c < min[a]) min[a] = c;
+      if (c > max[a]) max[a] = c;
+    }
+  }
+
+  return {
+    positions,
+    indices: new Uint32Array(indices),
+    vertexCount: 2 * W * H,
+    triangleCount: indices.length / 3,
+    bbox: { min, max },
+    gridWidth: W,
+    gridHeight: H,
+  };
+}
+
+/**
+ * Remove diagonal-only contacts from a cell mask in place: wherever a 2x2
+ * block has exactly one diagonal included, include the other diagonal too.
+ * Repeats until stable (each pass only ever adds cells, so it terminates).
+ */
+export function cleanDiagonalPinches(mask: Uint8Array, CW: number, CH: number): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let j = 0; j < CH - 1; j++) {
+      for (let i = 0; i < CW - 1; i++) {
+        const a = j * CW + i, b = a + 1, c = a + CW, d = c + 1;
+        if (mask[a] && mask[d] && !mask[b] && !mask[c]) { mask[b] = mask[c] = 1; changed = true; }
+        else if (mask[b] && mask[c] && !mask[a] && !mask[d]) { mask[a] = mask[d] = 1; changed = true; }
+      }
     }
   }
 }

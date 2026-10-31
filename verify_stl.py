@@ -11,13 +11,14 @@ Checks per file:
   - watertight   : every undirected edge shared by exactly 2 triangles
   - winding      : every directed half-edge used exactly once
   - degenerate   : no zero-area triangles
-  - bounding box : flat panels — Y extent matches expected max thickness
+  - bounding box : flat panels / name tags — Y extent matches expected max thickness
                    (STL is vertical: X=width, Y=thickness, Z=height)
   - radial shell : curved panels/lamp — every vertex lies between radius R and
                    R + maxThickness of the cylinder axis (STL x=0, y=-R, along Z)
   - volume       : signed volume (divergence theorem) is positive => closed,
                    outward-facing, consistently wound
-  - Euler number : V - E + F == expected (2 for a panel, 0 for the lamp tube)
+  - Euler number : V - E + F == expected (2 for a panel, 0 for the lamp tube
+                   or a name tag with a hanging hole)
 """
 import math
 import struct
@@ -38,6 +39,8 @@ EXPECTED = [
     {"name": "test_curved_border.stl", "shell": (50 / (2 * math.pi / 3), 3.0)},
     {"name": "test_curved_focus.stl", "shell": (60 / (math.pi / 2), 3.0)},
     {"name": "test_lamp.stl", "shell": (50.0, 3.0), "chi": 0},
+    {"name": "test_nametag.stl", "y_extent_mm": 2.6, "chi": 0},
+    {"name": "test_nametag_nohole.stl", "y_extent_mm": 2.6},
 ]
 
 
@@ -185,7 +188,7 @@ def check(path: Path, y_extent_mm=None, shell=None, chi_expected=2) -> bool:
         print(f"  euler chi   : FAIL ({chi}, expected {chi_expected})")
         ok = False
     else:
-        kind = "single closed manifold" if chi == 2 else "closed tube"
+        kind = "single closed manifold" if chi == 2 else "closed, one through-hole"
         print(f"  euler chi   : OK ({chi} — {kind})")
 
     return ok

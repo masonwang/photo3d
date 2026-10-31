@@ -93,6 +93,9 @@
         <div class="header-actions">
           <label class="file-btn" for="file-input">Open photo</label>
           <input id="file-input" type="file" accept="image/*,.heic,.heif" hidden />
+          <!-- Phones: opens the front camera directly. Hidden on desktop (capture is ignored there). -->
+          <label class="file-btn selfie-btn" for="selfie-input">Take selfie</label>
+          <input id="selfie-input" type="file" accept="image/*" capture="user" hidden />
           <button type="button" id="crop-btn" disabled>Redo crop</button>
           <button type="button" id="download-btn" class="primary-btn" disabled>Download STL</button>
         </div>

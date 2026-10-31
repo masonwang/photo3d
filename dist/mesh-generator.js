@@ -315,6 +315,71 @@ function appendHex(pos, idx, base, corners) {
     ];
     for (const t of tris)idx.push(base + t);
 }
+export function appendBoxMesh(mesh, min, max) {
+    const [x0, y0, z0] = min, [x1, y1, z1] = max;
+    const pos = [], idx = [];
+    appendHex(pos, idx, mesh.vertexCount, [
+        [
+            x0,
+            y0,
+            z0
+        ],
+        [
+            x0,
+            y0,
+            z1
+        ],
+        [
+            x1,
+            y0,
+            z0
+        ],
+        [
+            x1,
+            y0,
+            z1
+        ],
+        [
+            x0,
+            y1,
+            z0
+        ],
+        [
+            x0,
+            y1,
+            z1
+        ],
+        [
+            x1,
+            y1,
+            z0
+        ],
+        [
+            x1,
+            y1,
+            z1
+        ]
+    ]);
+    const positions = new Float32Array(mesh.positions.length + 24);
+    positions.set(mesh.positions);
+    positions.set(pos, mesh.positions.length);
+    const indices = new Uint32Array(mesh.indices.length + 36);
+    indices.set(mesh.indices);
+    indices.set(idx, mesh.indices.length);
+    const bmin = mesh.bbox.min.map((v, a)=>Math.min(v, min[a]));
+    const bmax = mesh.bbox.max.map((v, a)=>Math.max(v, max[a]));
+    return {
+        ...mesh,
+        positions,
+        indices,
+        vertexCount: mesh.vertexCount + 8,
+        triangleCount: mesh.triangleCount + 12,
+        bbox: {
+            min: bmin,
+            max: bmax
+        }
+    };
+}
 export function addBaseMesh(panel, curve, baseHeightMm = 2, baseDepthMm = 2, ribWidthMm = 2, ribMinSpacingMm = 30) {
     if (baseDepthMm <= 0) return panel;
     const { R, arcRad } = curve;
@@ -442,6 +507,97 @@ export function updateFrontCurved(positions, h, p, colMap) {
             const idx = (j * W + i) * 3;
             positions[idx + 0] = r * Math.sin(phi);
             positions[idx + 2] = r * Math.cos(phi) - R;
+        }
+    }
+}
+export function buildMaskedMesh(W, H, pitchMm, thickness, cellMask) {
+    if (W < 2 || H < 2) throw new Error('Heightmap must be at least 2x2');
+    const CW = W - 1, CH = H - 1;
+    const positions = new Float32Array(2 * W * H * 3);
+    for(let j = 0; j < H; j++){
+        for(let i = 0; i < W; i++){
+            const k = j * W + i;
+            const x = i * pitchMm, y = (H - 1 - j) * pitchMm;
+            positions.set([
+                x,
+                y,
+                thickness[k]
+            ], k * 3);
+            positions.set([
+                x,
+                y,
+                0
+            ], (W * H + k) * 3);
+        }
+    }
+    const back = W * H;
+    const inside = (i, j)=>i >= 0 && j >= 0 && i < CW && j < CH && cellMask[j * CW + i] === 1;
+    const indices = [];
+    const wall = (a, b)=>{
+        indices.push(b, a, a + back);
+        indices.push(b, a + back, b + back);
+    };
+    for(let j = 0; j < CH; j++){
+        for(let i = 0; i < CW; i++){
+            if (!inside(i, j)) continue;
+            const v00 = j * W + i, v10 = v00 + 1;
+            const v01 = v00 + W, v11 = v01 + 1;
+            indices.push(v00, v01, v11, v00, v11, v10);
+            indices.push(v00 + back, v11 + back, v01 + back, v00 + back, v10 + back, v11 + back);
+            if (!inside(i - 1, j)) wall(v00, v01);
+            if (!inside(i, j + 1)) wall(v01, v11);
+            if (!inside(i + 1, j)) wall(v11, v10);
+            if (!inside(i, j - 1)) wall(v10, v00);
+        }
+    }
+    const used = new Uint8Array(2 * W * H);
+    for (const v of indices)used[v] = 1;
+    const min = [
+        Infinity,
+        Infinity,
+        Infinity
+    ];
+    const max = [
+        -Infinity,
+        -Infinity,
+        -Infinity
+    ];
+    for(let v = 0; v < used.length; v++){
+        if (!used[v]) continue;
+        for(let a = 0; a < 3; a++){
+            const c = positions[v * 3 + a];
+            if (c < min[a]) min[a] = c;
+            if (c > max[a]) max[a] = c;
+        }
+    }
+    return {
+        positions,
+        indices: new Uint32Array(indices),
+        vertexCount: 2 * W * H,
+        triangleCount: indices.length / 3,
+        bbox: {
+            min,
+            max
+        },
+        gridWidth: W,
+        gridHeight: H
+    };
+}
+export function cleanDiagonalPinches(mask, CW, CH) {
+    let changed = true;
+    while(changed){
+        changed = false;
+        for(let j = 0; j < CH - 1; j++){
+            for(let i = 0; i < CW - 1; i++){
+                const a = j * CW + i, b = a + 1, c = a + CW, d = c + 1;
+                if (mask[a] && mask[d] && !mask[b] && !mask[c]) {
+                    mask[b] = mask[c] = 1;
+                    changed = true;
+                } else if (mask[b] && mask[c] && !mask[a] && !mask[d]) {
+                    mask[a] = mask[d] = 1;
+                    changed = true;
+                }
+            }
         }
     }
 }

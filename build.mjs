@@ -52,12 +52,17 @@ const IMPORT_MAP = {
   },
 };
 
-/** Add .js to relative import specifiers that lack an extension. */
+/**
+ * Point relative import specifiers at the emitted .js files: add .js when the
+ * extension is missing, and swap an explicit .ts (needed by modules that the
+ * headless tests import, since Node won't resolve extensionless paths).
+ */
 function rewriteImports(code) {
   return code.replace(
     /(\bfrom\s+|\bimport\s+)(['"])(\.\.?\/[^'"]+)\2/g,
     (full, kw, q, spec) => {
       if (/\.(js|mjs|json|css)$/.test(spec)) return full;
+      if (spec.endsWith('.ts')) return `${kw}${q}${spec.slice(0, -3)}.js${q}`;
       return `${kw}${q}${spec}.js${q}`;
     },
   );

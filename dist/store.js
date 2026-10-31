@@ -15,6 +15,9 @@ export const defaultParams = {
     baseExtendMm: 2,
     baseHeightMm: 2,
     baseTabWidthMm: 2,
+    tagName: '',
+    holeMm: 4,
+    textMm: 7,
     asciiStl: false
 };
 export const HOT_KEYS = new Set([
@@ -35,7 +38,10 @@ export const COLD_KEYS = new Set([
     'borderMm',
     'baseExtendMm',
     'baseHeightMm',
-    'baseTabWidthMm'
+    'baseTabWidthMm',
+    'tagName',
+    'holeMm',
+    'textMm'
 ]);
 export class ParamStore {
     state;

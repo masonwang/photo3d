@@ -29,6 +29,10 @@ export type Params = {
   baseExtendMm: number;  // how far the base/ribs protrude behind the back face
   baseHeightMm: number;  // height of the horizontal base bar at the bottom
   baseTabWidthMm: number; // width of each vertical rib (0 = no ribs)
+  // Name tag
+  tagName: string;   // text on the name band ('' = no band)
+  holeMm: number;    // hanging-hole diameter (0 = no hole)
+  textMm: number;    // letter height
   // Output
   asciiStl: boolean;
 };
@@ -50,6 +54,9 @@ export const defaultParams: Params = {
   baseExtendMm: 2,
   baseHeightMm: 2,
   baseTabWidthMm: 2,
+  tagName: '',
+  holeMm: 4,
+  textMm: 7,
   asciiStl: false,
 };
 
@@ -75,6 +82,9 @@ export const COLD_KEYS = new Set<keyof Params>([
   'baseExtendMm',
   'baseHeightMm',
   'baseTabWidthMm',
+  'tagName',
+  'holeMm',
+  'textMm',
 ]);
 
 type Listener = (changedKeys: ReadonlySet<keyof Params>) => void;

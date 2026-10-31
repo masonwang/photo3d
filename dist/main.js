@@ -1,17 +1,23 @@
-import { ParamStore, HOT_KEYS, COLD_KEYS } from './store.js';
-import { decodeImageToRgba, resampleRgba, resampleRgbaFocused, rgbaToLuminance, rgbaToGrey, resampleFloat32Bilinear, resampleFloat32Focused, applyImageParams, computeFocusMap } from './image-processor.js';
+import { ParamStore, HOT_KEYS, COLD_KEYS, defaultParams } from './store.js';
+import { decodeImageToRgba, resampleRgba, resampleRgbaFocused, rgbaToLuminance, rgbaToGrey, resampleFloat32Bilinear, resampleFloat32Focused, applyImageParams, computeFocusMap, renderTextMask } from './image-processor.js';
 import { buildCurvedMesh, addBaseMesh, updateFrontCurved } from './mesh-generator.js';
 import { meshToBinaryStl, validateBinaryStlBuffer } from './stl-writer.js';
 import { Preview } from './preview.js';
-import { mountControls, showStatus } from './ui.js';
+import { mountControls, showStatus, SHAPES } from './ui.js';
+import { nameTagLayout, buildNameTagMesh, updateNameTagZ, addNameTagFoot } from './nametag.js';
 import { estimateDepth } from './depth-estimator.js';
 import { showCropModal } from './crop.js';
 import { detectFaceRegions } from './face-detector.js';
-const store = new ParamStore();
+const store = new ParamStore({
+    ...defaultParams,
+    ...SHAPES[0].defaults
+});
+let shapeId = SHAPES[0].id;
 const controlsHost = document.getElementById('controls');
 const previewHost = document.getElementById('preview-canvas');
 const emptyMsg = document.getElementById('preview-empty');
 const fileInput = document.getElementById('file-input');
+const selfieInput = document.getElementById('selfie-input');
 const cropBtn = document.getElementById('crop-btn');
 const downloadBtn = document.getElementById('download-btn');
 const statusPill = document.getElementById('status-pill');
@@ -32,9 +38,19 @@ let lastLum = null;
 let lastMesh = null;
 let lastRawDepth = null;
 let lastFaceRegions = [];
+let facesFor = null;
+let lastTagLayout = null;
+let lastTextMask = null;
+let lastFootDepth;
 let useDepthAI = true;
 let depthBlend = 0.7;
-const { commonHost } = mountControls(controlsHost, store, (_shapeId)=>{});
+const { commonHost } = mountControls(controlsHost, store, async (id)=>{
+    shapeId = id;
+    if (id === 'lamp' && sourceRgba && facesFor !== sourceRgba) {
+        await runFaceDetection();
+        buildAndShow();
+    }
+});
 mountDepthAiButton(commonHost);
 const preview = new Preview(previewHost);
 let coldPathTimer = null;
@@ -45,7 +61,7 @@ function updateDims() {
     const h = lastMesh.bbox.max[1] - lastMesh.bbox.min[1];
     const triCount = lastMesh.indices.length / 3;
     let text = `${w.toFixed(0)} × ${h.toFixed(0)} × ${p.maxThicknessMm.toFixed(1)} mm · ${triCount.toLocaleString()} triangles`;
-    if (lastFaceRegions.length > 0) {
+    if (shapeId === 'lamp' && lastFaceRegions.length > 0) {
         const faceRes = p.pixelsPerMm * 5;
         text += ` · face: ${faceRes.toFixed(0)} px/mm`;
     }
@@ -110,8 +126,49 @@ function curvedParams(p) {
         borderMm: p.borderMm
     };
 }
+function nameTagInputs() {
+    const p = store.get();
+    const name = p.tagName.trim();
+    const L = nameTagLayout({
+        widthMm: p.widthMm,
+        minThicknessMm: p.minThicknessMm,
+        maxThicknessMm: p.maxThicknessMm,
+        pixelsPerMm: p.pixelsPerMm,
+        borderMm: p.borderMm,
+        holeMm: p.holeMm,
+        textMm: p.textMm,
+        hasText: name.length > 0
+    }, sourceRgba.height / sourceRgba.width);
+    return {
+        p,
+        L,
+        name
+    };
+}
+function buildNameTag() {
+    const { p, L, name } = nameTagInputs();
+    const lum = deriveLuminance(L.photo.cols, L.photo.rows, null);
+    lastLum = lum;
+    lastTagLayout = L;
+    lastTextMask = L.band ? renderTextMask(name, L.band.cols, L.band.rows) : null;
+    let mesh = buildNameTagMesh(L, lum.data, lastTextMask, p.minThicknessMm, p.maxThicknessMm);
+    const withFoot = addNameTagFoot(mesh, L, p.baseExtendMm, p.baseHeightMm, p.baseTabWidthMm, p.maxThicknessMm);
+    lastFootDepth = withFoot !== mesh ? p.baseExtendMm : undefined;
+    mesh = withFoot;
+    lastMesh = mesh;
+    preview.setLightCenter(0, 0);
+    preview.setIsLamp(false);
+    preview.setMesh(mesh);
+    emptyMsg.style.display = 'none';
+    downloadBtn.disabled = false;
+    updateDims();
+}
 function buildAndShow() {
     if (!sourceRgba) return;
+    if (shapeId === 'nametag') {
+        buildNameTag();
+        return;
+    }
     const p = store.get();
     const { gridW, gridH } = gridSize();
     const focus = buildFocusMaps(gridW, gridH);
@@ -141,6 +198,16 @@ function buildAndShow() {
 function hotZUpdate() {
     if (!sourceRgba || !lastMesh || !lastLum) return;
     const p = store.get();
+    if (shapeId === 'nametag') {
+        if (!lastTagLayout) return;
+        const L = lastTagLayout;
+        const lum = deriveLuminance(L.photo.cols, L.photo.rows, null);
+        lastLum = lum;
+        updateNameTagZ(lastMesh.positions, L, lum.data, lastTextMask, p.minThicknessMm, p.maxThicknessMm, lastFootDepth);
+        preview.notifyZUpdated();
+        updateDims();
+        return;
+    }
     const { gridW, gridH } = gridSize();
     const focus = buildFocusMaps(gridW, gridH);
     const lum = deriveLuminance(gridW, gridH, focus);
@@ -178,6 +245,7 @@ async function runFaceDetection() {
     canvas.getContext('2d').putImageData(new ImageData(sourceRgba.data, sourceRgba.width, sourceRgba.height), 0, 0);
     try {
         const regions = await detectFaceRegions(canvas, (msg)=>showStatus(statusPill, msg, 0));
+        facesFor = sourceRgba;
         lastFaceRegions = regions.map((r)=>({
                 x: r.x / sourceRgba.width,
                 y: r.y / sourceRgba.height,
@@ -192,7 +260,7 @@ async function proceedWithSource() {
     if (!sourceRgba) return;
     showStatus(statusPill, 'Building…', 0);
     await new Promise((r)=>setTimeout(r, 0));
-    await runFaceDetection();
+    if (shapeId === 'lamp') await runFaceDetection();
     if (useDepthAI) {
         await runDepthEstimation();
     } else {
@@ -214,10 +282,12 @@ function openCropModal() {
         await proceedWithSource();
     });
 }
-fileInput.addEventListener('change', async ()=>{
-    const f = fileInput.files?.[0];
-    fileInput.value = '';
+let sourceName = 'photo';
+async function loadFromInput(input) {
+    const f = input.files?.[0];
+    input.value = '';
     if (!f) return;
+    sourceName = f.name.replace(/\.[^.]+$/, '') || 'photo';
     showStatus(statusPill, 'Decoding image…', 0);
     try {
         const rgba = await decodeImageToRgba(f);
@@ -230,7 +300,9 @@ fileInput.addEventListener('change', async ()=>{
         console.error(err);
         showStatus(statusPill, err instanceof Error ? err.message : 'Failed to load image', 3000, 'error');
     }
-});
+}
+fileInput.addEventListener('change', ()=>loadFromInput(fileInput));
+selfieInput.addEventListener('change', ()=>loadFromInput(selfieInput));
 cropBtn.addEventListener('click', openCropModal);
 downloadBtn.addEventListener('click', ()=>{
     if (!sourceRgba) return;
@@ -250,8 +322,8 @@ downloadBtn.addEventListener('click', ()=>{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const baseName = (fileInput.files?.[0]?.name ?? 'photo').replace(/\.[^.]+$/, '');
-    a.download = `${baseName}_litho.stl`;
+    const tagName = store.get().tagName.trim().replace(/[^\w-]+/g, '_');
+    a.download = shapeId === 'nametag' ? `${tagName || sourceName}_nametag.stl` : `${sourceName}_litho.stl`;
     document.body.appendChild(a);
     a.click();
     a.remove();
