@@ -39,6 +39,7 @@ The primary build is **zero-dependency**. `build.mjs` transpiles TypeScript with
 - three.js and `@huggingface/transformers` are never installed locally; both load at runtime from CDN via the import map. Keep bare specifiers in source — the import-map rewrite in `build.mjs` depends on this, so don't convert them to relative paths.
 - Do **not** add other runtime CDN/script loads. New features use native browser APIs or the two import-map deps (e.g. HEIC decoding uses `createImageBitmap` / `ImageDecoder` / `<img>` fallbacks, not a JS decoder library).
 - The build cannot delete `dist/` on some mounts (EPERM); `cleanDist()` falls back to overwriting in place.
+- `demo/` holds photos of real prints, copied to `dist/demo/` and listed per shape in `SHAPES[].examples` (`ui.ts`; a "See real-world demo" link opens them full size, nothing loads until clicked). They are public on the site: resize them (~1000 px) and strip all EXIF/GPS before adding (e.g. `sips` HEIC → BMP → JPEG drops metadata and bakes in the rotation).
 
 ## Architecture
 

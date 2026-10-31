@@ -33,6 +33,7 @@ export type Shape = {
   name: string;
   shapeGroups: ControlGroup[];  // shape-specific params shown by default
   defaults: Partial<Params>;    // full set of defaults for this shape
+  examples?: Array<{ src: string; alt: string }>; // photos of real prints (demo/)
 };
 
 export const SHAPES: Shape[] = [
@@ -100,8 +101,41 @@ export const SHAPES: Shape[] = [
       smoothingPx: 1,
       asciiStl: false,
     },
+    examples: [
+      { src: 'demo/lamp-print-1.jpg', alt: 'Printed lithophane lamp, lit from inside, showing two people with arms raised' },
+      { src: 'demo/lamp-print-2.jpg', alt: 'Printed lithophane lamp, lit from inside, showing a child pointing upward' },
+    ],
   },
 ];
+
+/** "Real-world demo" link; photos load only when it is clicked. */
+function buildExamples(examples: NonNullable<Shape['examples']>, container: HTMLElement): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'control-group';
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'demo-link';
+  link.textContent = 'See real-world demo →';
+  link.addEventListener('click', () => openExamples(examples));
+  wrap.appendChild(link);
+  container.appendChild(wrap);
+}
+
+function openExamples(examples: NonNullable<Shape['examples']>): void {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'example-dialog';
+  for (const ex of examples) {
+    const img = document.createElement('img');
+    img.src = ex.src;
+    img.alt = ex.alt;
+    dlg.appendChild(img);
+  }
+  // Any click (photos or backdrop) closes; Esc closes natively.
+  dlg.addEventListener('click', () => dlg.close());
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.appendChild(dlg);
+  dlg.showModal();
+}
 
 const COMMON_GROUPS: ControlGroup[] = [
   {
@@ -273,6 +307,7 @@ export function mountControls(
     shapeKeys = new Set();
     shapeParamsHost.innerHTML = '';
     buildGroups(shape.shapeGroups, shapeParamsHost, shapeKeys);
+    if (shape.examples?.length) buildExamples(shape.examples, shapeParamsHost);
   }
 
   renderShapeParams(currentShape);

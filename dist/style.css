@@ -344,6 +344,45 @@ html, body {
 
 .common-params { margin-top: 0; }
 
+/* ── Real-print examples ─────────────────────────────────────────────────── */
+
+.demo-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+.demo-link:hover { text-decoration: underline; }
+
+/* Side by side on wide screens; stacked and scrollable on narrow ones. */
+.example-dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  outline: none;
+  cursor: zoom-out;
+}
+.example-dialog[open] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+.example-dialog::backdrop { background: rgba(0, 0, 0, 0.8); }
+.example-dialog img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-height: calc(100vh - 32px);
+  max-width: calc((100vw - 48px) / 2);
+  border-radius: 10px;
+}
+
 #depth-ai-btn {
   width: 100%;
   padding: 7px 12px;
@@ -468,4 +507,5 @@ html, body {
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
+  .example-dialog img { max-width: calc(100vw - 32px); max-height: none; }
 }

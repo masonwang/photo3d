@@ -105,9 +105,44 @@ export const SHAPES = [
             contrast: 30,
             smoothingPx: 1,
             asciiStl: false
-        }
+        },
+        examples: [
+            {
+                src: 'demo/lamp-print-1.jpg',
+                alt: 'Printed lithophane lamp, lit from inside, showing two people with arms raised'
+            },
+            {
+                src: 'demo/lamp-print-2.jpg',
+                alt: 'Printed lithophane lamp, lit from inside, showing a child pointing upward'
+            }
+        ]
     }
 ];
+function buildExamples(examples, container) {
+    const wrap = document.createElement('div');
+    wrap.className = 'control-group';
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'demo-link';
+    link.textContent = 'See real-world demo →';
+    link.addEventListener('click', ()=>openExamples(examples));
+    wrap.appendChild(link);
+    container.appendChild(wrap);
+}
+function openExamples(examples) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'example-dialog';
+    for (const ex of examples){
+        const img = document.createElement('img');
+        img.src = ex.src;
+        img.alt = ex.alt;
+        dlg.appendChild(img);
+    }
+    dlg.addEventListener('click', ()=>dlg.close());
+    dlg.addEventListener('close', ()=>dlg.remove());
+    document.body.appendChild(dlg);
+    dlg.showModal();
+}
 const COMMON_GROUPS = [
     {
         title: 'Lithophane',
@@ -356,6 +391,7 @@ export function mountControls(host, store, onShapeChange) {
         shapeKeys = new Set();
         shapeParamsHost.innerHTML = '';
         buildGroups(shape.shapeGroups, shapeParamsHost, shapeKeys);
+        if (shape.examples?.length) buildExamples(shape.examples, shapeParamsHost);
     }
     renderShapeParams(currentShape);
     const customizeWrap = document.createElement('div');

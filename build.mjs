@@ -101,6 +101,16 @@ function build() {
     }
   }
 
+  // Copy demo photos (real-print examples shown in the UI)
+  const DEMO = resolve(__dirname, 'demo');
+  if (existsSync(DEMO)) {
+    mkdirSync(join(DIST, 'demo'), { recursive: true });
+    for (const f of readdirSync(DEMO)) {
+      writeFileSync(join(DIST, 'demo', f), readFileSync(join(DEMO, f)));
+      console.log(`  demo/${f} -> dist/demo/${f}`);
+    }
+  }
+
   // index.html: rewrite asset paths to the built files and inject the import map.
   let html = readFileSync(resolve(__dirname, 'index.html'), 'utf8');
   html = html
