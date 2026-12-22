@@ -1,8 +1,12 @@
-function reliefZ(lum, i, j, W, H, borderMm, minZ, maxZ) {
+export function reliefZ(lum, i, j, W, H, borderMm, minZ, maxZ) {
     if (borderMm > 0 && (i === 0 || i === W - 1 || j === 0 || j === H - 1)) {
         return minZ;
     }
     return minZ + (1 - lum) * (maxZ - minZ);
+}
+export const MAX_TRIANGLES = 5_000_000;
+export function capResolution(pixelsPerMm, areaMm2, trianglesPerCell) {
+    return Math.min(pixelsPerMm, Math.sqrt(MAX_TRIANGLES / (trianglesPerCell * areaMm2)));
 }
 export function buildMesh(h, p) {
     const W = h.width;
@@ -170,6 +174,93 @@ export function buildMesh(h, p) {
         gridHeight: H
     };
 }
+function columnAngles(W, arcRad, isCylinder, colMap) {
+    const sin = new Float64Array(W), cos = new Float64Array(W);
+    for(let i = 0; i < W; i++){
+        const u = colMap ? colMap[i] : isCylinder ? i / W : i / (W - 1);
+        sin[i] = Math.sin((u - 0.5) * arcRad);
+        cos[i] = Math.cos((u - 0.5) * arcRad);
+    }
+    return {
+        sin,
+        cos
+    };
+}
+export function wallTriangles(W, H, backRows, closed) {
+    const nCols = closed ? W : W - 1;
+    const nextI = closed ? (i)=>(i + 1) % W : (i)=>i + 1;
+    const indices = new Uint32Array(3 * (2 * nCols * (H - 1) + 2 * nCols * (backRows - 1) + 4 * nCols + (closed ? 0 : 4 * (H - 1))));
+    let t = 0;
+    const triangle = (a, b, c)=>{
+        indices[t++] = a;
+        indices[t++] = b;
+        indices[t++] = c;
+    };
+    const frontIdx = (i, j)=>j * W + i;
+    const backIdx = (i, j)=>(H + j) * W + i;
+    for(let j = 0; j < H - 1; j++){
+        for(let i = 0; i < nCols; i++){
+            const v00 = frontIdx(i, j), v10 = frontIdx(nextI(i), j);
+            const v01 = frontIdx(i, j + 1), v11 = frontIdx(nextI(i), j + 1);
+            triangle(v00, v01, v11);
+            triangle(v00, v11, v10);
+        }
+    }
+    for(let j = 0; j < backRows - 1; j++){
+        for(let i = 0; i < nCols; i++){
+            const v00 = backIdx(i, j), v10 = backIdx(nextI(i), j);
+            const v01 = backIdx(i, j + 1), v11 = backIdx(nextI(i), j + 1);
+            triangle(v00, v11, v01);
+            triangle(v00, v10, v11);
+        }
+    }
+    for(let i = 0; i < nCols; i++){
+        triangle(frontIdx(i, 0), frontIdx(nextI(i), 0), backIdx(nextI(i), 0));
+        triangle(frontIdx(i, 0), backIdx(nextI(i), 0), backIdx(i, 0));
+    }
+    for(let i = 0; i < nCols; i++){
+        triangle(frontIdx(i, H - 1), backIdx(i, backRows - 1), backIdx(nextI(i), backRows - 1));
+        triangle(frontIdx(i, H - 1), backIdx(nextI(i), backRows - 1), frontIdx(nextI(i), H - 1));
+    }
+    if (!closed) {
+        for(let j = 0; j < H - 1; j++){
+            triangle(frontIdx(0, j), backIdx(0, j), backIdx(0, j + 1));
+            triangle(frontIdx(0, j), backIdx(0, j + 1), frontIdx(0, j + 1));
+        }
+        for(let j = 0; j < H - 1; j++){
+            triangle(backIdx(W - 1, j), frontIdx(W - 1, j), frontIdx(W - 1, j + 1));
+            triangle(backIdx(W - 1, j), frontIdx(W - 1, j + 1), backIdx(W - 1, j + 1));
+        }
+    }
+    return indices;
+}
+export function bounds(positions, from) {
+    const min = from ? [
+        ...from.min
+    ] : [
+        Infinity,
+        Infinity,
+        Infinity
+    ];
+    const max = from ? [
+        ...from.max
+    ] : [
+        -Infinity,
+        -Infinity,
+        -Infinity
+    ];
+    for(let i = 0; i < positions.length; i += 3){
+        for(let a = 0; a < 3; a++){
+            const c = positions[i + a];
+            if (c < min[a]) min[a] = c;
+            if (c > max[a]) max[a] = c;
+        }
+    }
+    return {
+        min,
+        max
+    };
+}
 export function buildCurvedMesh(h, p, colMap, rowMap) {
     const W = h.width, H = h.height;
     if (W < 2 || H < 2) throw new Error('Heightmap must be at least 2x2');
@@ -180,97 +271,43 @@ export function buildCurvedMesh(h, p, colMap, rowMap) {
     const totalH = (H - 1) * mmPerPxH;
     const minZ = p.minThicknessMm, maxZ = p.maxThicknessMm;
     const borderMm = Math.max(0, p.borderMm);
-    const useColMap = colMap && !isCylinder && colMap.length === W;
-    const useRowMap = rowMap && rowMap.length === H;
-    const positions = [];
-    const indices = [];
-    const colPhi = useColMap ? (i)=>(colMap[i] - 0.5) * arcRad : isCylinder ? (i)=>i / W * arcRad - arcRad / 2 : (i)=>(i / (W - 1) - 0.5) * arcRad;
-    const rowY = useRowMap ? (j)=>(1 - rowMap[j]) * totalH : (j)=>(H - 1 - j) * mmPerPxH;
-    const nCols = isCylinder ? W : W - 1;
-    const nextI = isCylinder ? (i)=>(i + 1) % W : (i)=>i + 1;
+    const useColMap = colMap && colMap.length === W ? colMap : undefined;
+    const useRowMap = rowMap && rowMap.length === H ? rowMap : undefined;
+    if (isCylinder && useColMap && useColMap[W - 1] >= 1) {
+        throw new Error('A lamp needs a wrapping column map: one ending at 1 puts two columns on the seam');
+    }
+    const { sin, cos } = columnAngles(W, arcRad, isCylinder, useColMap);
+    const rowY = (j)=>useRowMap ? (1 - useRowMap[j]) * totalH : (H - 1 - j) * mmPerPxH;
+    const backRows = isCylinder ? 2 : H;
+    const positions = new Float32Array(W * (H + backRows) * 3);
+    let v = 0;
+    const vertex = (x, y, z)=>{
+        positions[v++] = x;
+        positions[v++] = y;
+        positions[v++] = z;
+    };
     for(let j = 0; j < H; j++){
+        const y = rowY(j);
         for(let i = 0; i < W; i++){
-            const phi = colPhi(i);
-            const t = reliefZ(h.data[j * W + i], i, j, W, H, borderMm, minZ, maxZ);
-            const r = R + t;
-            positions.push(r * Math.sin(phi), rowY(j), r * Math.cos(phi) - R);
+            const r = R + reliefZ(h.data[j * W + i], i, j, W, H, borderMm, minZ, maxZ);
+            vertex(r * sin[i], y, r * cos[i] - R);
         }
     }
-    const frontIdx = (i, j)=>j * W + i;
-    for(let j = 0; j < H - 1; j++){
-        for(let i = 0; i < nCols; i++){
-            const v00 = frontIdx(i, j), v10 = frontIdx(nextI(i), j);
-            const v01 = frontIdx(i, j + 1), v11 = frontIdx(nextI(i), j + 1);
-            indices.push(v00, v01, v11);
-            indices.push(v00, v11, v10);
-        }
+    for(let j = 0; j < backRows; j++){
+        const y = rowY(isCylinder ? j * (H - 1) : j);
+        for(let i = 0; i < W; i++)vertex(R * sin[i], y, R * cos[i] - R);
     }
-    const backBase = W * H;
-    for(let j = 0; j < H; j++){
-        for(let i = 0; i < W; i++){
-            const phi = colPhi(i);
-            positions.push(R * Math.sin(phi), rowY(j), R * Math.cos(phi) - R);
-        }
-    }
-    const backIdx = (i, j)=>backBase + j * W + i;
-    for(let j = 0; j < H - 1; j++){
-        for(let i = 0; i < nCols; i++){
-            const v00 = backIdx(i, j), v10 = backIdx(nextI(i), j);
-            const v01 = backIdx(i, j + 1), v11 = backIdx(nextI(i), j + 1);
-            indices.push(v00, v11, v01);
-            indices.push(v00, v10, v11);
-        }
-    }
-    for(let i = 0; i < nCols; i++){
-        indices.push(frontIdx(i, 0), frontIdx(nextI(i), 0), backIdx(nextI(i), 0));
-        indices.push(frontIdx(i, 0), backIdx(nextI(i), 0), backIdx(i, 0));
-    }
-    for(let i = 0; i < nCols; i++){
-        indices.push(frontIdx(i, H - 1), backIdx(i, H - 1), backIdx(nextI(i), H - 1));
-        indices.push(frontIdx(i, H - 1), backIdx(nextI(i), H - 1), frontIdx(nextI(i), H - 1));
-    }
-    if (!isCylinder) {
-        for(let j = 0; j < H - 1; j++){
-            indices.push(frontIdx(0, j), backIdx(0, j), backIdx(0, j + 1));
-            indices.push(frontIdx(0, j), backIdx(0, j + 1), frontIdx(0, j + 1));
-        }
-        for(let j = 0; j < H - 1; j++){
-            indices.push(backIdx(W - 1, j), frontIdx(W - 1, j), frontIdx(W - 1, j + 1));
-            indices.push(backIdx(W - 1, j), frontIdx(W - 1, j + 1), backIdx(W - 1, j + 1));
-        }
-    }
-    let minX = Infinity, minY = Infinity, minZ_ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ_ = -Infinity;
-    for(let i = 0; i < positions.length; i += 3){
-        const x = positions[i], y = positions[i + 1], z = positions[i + 2];
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (z < minZ_) minZ_ = z;
-        if (z > maxZ_) maxZ_ = z;
-    }
+    const indices = wallTriangles(W, H, backRows, isCylinder);
     return {
-        positions: new Float32Array(positions),
-        indices: new Uint32Array(indices),
+        positions,
+        indices,
         vertexCount: positions.length / 3,
         triangleCount: indices.length / 3,
-        bbox: {
-            min: [
-                minX,
-                minY,
-                minZ_
-            ],
-            max: [
-                maxX,
-                maxY,
-                maxZ_
-            ]
-        },
+        bbox: bounds(positions),
         gridWidth: W,
         gridHeight: H,
-        colMap: useColMap ? colMap : undefined,
-        rowMap: useRowMap ? rowMap : undefined
+        colMap: useColMap,
+        rowMap: useRowMap
     };
 }
 function appendHex(pos, idx, base, corners) {
@@ -315,10 +352,26 @@ function appendHex(pos, idx, base, corners) {
     ];
     for (const t of tris)idx.push(base + t);
 }
+export function appendSolids(mesh, pos, idx) {
+    const positions = new Float32Array(mesh.positions.length + pos.length);
+    positions.set(mesh.positions);
+    positions.set(pos, mesh.positions.length);
+    const indices = new Uint32Array(mesh.indices.length + idx.length);
+    indices.set(mesh.indices);
+    for(let i = 0; i < idx.length; i++)indices[mesh.indices.length + i] = idx[i] + mesh.vertexCount;
+    return {
+        ...mesh,
+        positions,
+        indices,
+        vertexCount: positions.length / 3,
+        triangleCount: indices.length / 3,
+        bbox: bounds(pos, mesh.bbox)
+    };
+}
 export function appendBoxMesh(mesh, min, max) {
     const [x0, y0, z0] = min, [x1, y1, z1] = max;
     const pos = [], idx = [];
-    appendHex(pos, idx, mesh.vertexCount, [
+    appendHex(pos, idx, 0, [
         [
             x0,
             y0,
@@ -360,72 +413,116 @@ export function appendBoxMesh(mesh, min, max) {
             z1
         ]
     ]);
-    const positions = new Float32Array(mesh.positions.length + 24);
-    positions.set(mesh.positions);
-    positions.set(pos, mesh.positions.length);
-    const indices = new Uint32Array(mesh.indices.length + 36);
-    indices.set(mesh.indices);
-    indices.set(idx, mesh.indices.length);
-    const bmin = mesh.bbox.min.map((v, a)=>Math.min(v, min[a]));
-    const bmax = mesh.bbox.max.map((v, a)=>Math.max(v, max[a]));
-    return {
-        ...mesh,
-        positions,
-        indices,
-        vertexCount: mesh.vertexCount + 8,
-        triangleCount: mesh.triangleCount + 12,
-        bbox: {
-            min: bmin,
-            max: bmax
+    return appendSolids(mesh, pos, idx);
+}
+export function sweep(pos, idx, profile, stations, closed, at) {
+    const first = pos.length / 3;
+    for(let i = 0; i < stations; i++){
+        for (const [r, y] of profile){
+            const [x, z] = at(i, r);
+            pos.push(x, y, z);
         }
-    };
+    }
+    const v = (i, corner)=>first + i % stations * 4 + corner % 4;
+    const segments = closed ? stations : stations - 1;
+    for(let i = 0; i < segments; i++){
+        for(let c = 0; c < 4; c++){
+            idx.push(v(i, c), v(i + 1, c + 1), v(i, c + 1));
+            idx.push(v(i, c), v(i + 1, c), v(i + 1, c + 1));
+        }
+    }
+    if (closed) return;
+    idx.push(v(0, 0), v(0, 1), v(0, 2), v(0, 0), v(0, 2), v(0, 3));
+    idx.push(v(segments, 0), v(segments, 2), v(segments, 1), v(segments, 0), v(segments, 3), v(segments, 2));
+}
+export function endRings({ min, max }, wallMm, heightMm, depthMm) {
+    const y0 = min[1], y1 = max[1];
+    const h = Math.min(heightMm, (y1 - y0) / 2);
+    const d = Math.min(depthMm, y1 - y0 - h);
+    const inner = wallMm - d;
+    return [
+        [
+            [
+                inner,
+                y1 - h
+            ],
+            [
+                wallMm,
+                y1 - h - d
+            ],
+            [
+                wallMm,
+                y1
+            ],
+            [
+                inner,
+                y1
+            ]
+        ],
+        [
+            [
+                inner,
+                y0
+            ],
+            [
+                wallMm,
+                y0
+            ],
+            [
+                wallMm,
+                y0 + h + d
+            ],
+            [
+                inner,
+                y0 + h
+            ]
+        ]
+    ];
 }
 export function addBaseMesh(panel, curve, baseHeightMm = 2, baseDepthMm = 2, ribWidthMm = 2, ribMinSpacingMm = 30) {
-    if (baseDepthMm <= 0) return panel;
     const { R, arcRad } = curve;
-    const rOut = R;
     const rIn = R - baseDepthMm;
-    if (rIn <= 0) return panel;
+    if (baseDepthMm <= 0 || rIn <= 0) return panel;
     const y0 = panel.bbox.min[1];
     const yt = panel.bbox.max[1];
     const halfArc = arcRad / 2;
     const arcLen = R * arcRad;
-    const pt = (r, phi, y)=>[
-            r * Math.sin(phi),
-            y,
-            r * Math.cos(phi) - R
-        ];
     const pos = [];
     const idx = [];
-    let vc = 0;
-    const slab = (phiA, phiB, ylo, yhi, seg)=>{
-        for(let s = 0; s < seg; s++){
-            const pa = phiA + (phiB - phiA) * (s / seg);
-            const pb = phiA + (phiB - phiA) * ((s + 1) / seg);
-            appendHex(pos, idx, vc, [
-                pt(rIn, pa, ylo),
-                pt(rOut, pa, ylo),
-                pt(rIn, pb, ylo),
-                pt(rOut, pb, ylo),
-                pt(rIn, pa, yhi),
-                pt(rOut, pa, yhi),
-                pt(rIn, pb, yhi),
-                pt(rOut, pb, yhi)
-            ]);
-            vc += 8;
-        }
-    };
+    const slab = (phiA, phiB, profile, seg, closed = false)=>sweep(pos, idx, profile, closed ? seg : seg + 1, closed, (i, r)=>{
+            const phi = phiA + (phiB - phiA) * (i / seg);
+            return [
+                r * Math.sin(phi),
+                r * Math.cos(phi) - R
+            ];
+        });
+    const upright = (rOut, yhi)=>[
+            [
+                rIn,
+                y0
+            ],
+            [
+                rOut,
+                y0
+            ],
+            [
+                rOut,
+                yhi
+            ],
+            [
+                rIn,
+                yhi
+            ]
+        ];
     if (arcRad >= 2 * Math.PI - 0.01) {
         if (baseHeightMm > 0) {
             const N = Math.max(8, Math.ceil(arcLen / 2));
-            slab(-Math.PI, Math.PI, Math.max(y0, yt - baseHeightMm), yt, N);
-            slab(-Math.PI, Math.PI, y0, Math.min(yt, y0 + baseHeightMm), N);
+            for (const ring of endRings(panel.bbox, R, baseHeightMm, baseDepthMm))slab(-Math.PI, Math.PI, ring, N, true);
         }
     } else {
         if (baseHeightMm > 0) {
-            const baseYlo = Math.max(y0, yt - baseHeightMm);
             const seg = Math.max(2, Math.ceil(arcLen / 2));
-            slab(-halfArc, halfArc, baseYlo, yt, seg);
+            slab(-halfArc, halfArc, upright(R + baseDepthMm, Math.min(yt, y0 + baseHeightMm)), seg);
         }
         if (ribWidthMm > 0) {
             const gaps = Math.max(1, Math.floor(arcLen / ribMinSpacingMm));
@@ -434,53 +531,11 @@ export function addBaseMesh(panel, curve, baseHeightMm = 2, baseDepthMm = 2, rib
                 const phiC = -halfArc + arcRad * k / gaps;
                 const a = Math.max(-halfArc, phiC - dphi);
                 const b = Math.min(halfArc, phiC + dphi);
-                if (b > a) slab(a, b, y0, yt, 1);
+                if (b > a) slab(a, b, upright(R, yt), 1);
             }
         }
     }
-    if (vc === 0) return panel;
-    const newVC = panel.vertexCount + vc;
-    const newTC = panel.triangleCount + idx.length / 3;
-    const newPos = new Float32Array(newVC * 3);
-    const newIdx = new Uint32Array(newTC * 3);
-    newPos.set(panel.positions);
-    newIdx.set(panel.indices);
-    newPos.set(pos, panel.vertexCount * 3);
-    const iOff = panel.triangleCount * 3;
-    for(let i = 0; i < idx.length; i++)newIdx[iOff + i] = idx[i] + panel.vertexCount;
-    let mnx = panel.bbox.min[0], mny = panel.bbox.min[1], mnz = panel.bbox.min[2];
-    let mxx = panel.bbox.max[0], mxy = panel.bbox.max[1], mxz = panel.bbox.max[2];
-    for(let i = 0; i < pos.length; i += 3){
-        const x = pos[i], y = pos[i + 1], z = pos[i + 2];
-        if (x < mnx) mnx = x;
-        if (x > mxx) mxx = x;
-        if (y < mny) mny = y;
-        if (y > mxy) mxy = y;
-        if (z < mnz) mnz = z;
-        if (z > mxz) mxz = z;
-    }
-    return {
-        positions: newPos,
-        indices: newIdx,
-        vertexCount: newVC,
-        triangleCount: newTC,
-        bbox: {
-            min: [
-                mnx,
-                mny,
-                mnz
-            ],
-            max: [
-                mxx,
-                mxy,
-                mxz
-            ]
-        },
-        gridWidth: panel.gridWidth,
-        gridHeight: panel.gridHeight,
-        colMap: panel.colMap,
-        rowMap: panel.rowMap
-    };
+    return pos.length === 0 ? panel : appendSolids(panel, pos, idx);
 }
 export function updateFrontZ(positions, h, borderMm, _pixelMm, minZ, maxZ) {
     const W = h.width, H = h.height;
@@ -498,15 +553,14 @@ export function updateFrontCurved(positions, h, p, colMap) {
     const minZ = p.minThicknessMm, maxZ = p.maxThicknessMm;
     const borderMm = p.borderMm;
     const isCylinder = p.arcDeg >= 360;
-    const useColMap = colMap && !isCylinder && colMap.length === W;
+    const useColMap = colMap && colMap.length === W ? colMap : undefined;
+    const { sin, cos } = columnAngles(W, arcRad, isCylinder, useColMap);
     for(let j = 0; j < H; j++){
         for(let i = 0; i < W; i++){
-            const phi = useColMap ? (colMap[i] - 0.5) * arcRad : isCylinder ? i / W * arcRad - arcRad / 2 : (i / (W - 1) - 0.5) * arcRad;
-            const t = reliefZ(h.data[j * W + i], i, j, W, H, borderMm, minZ, maxZ);
-            const r = R + t;
+            const r = R + reliefZ(h.data[j * W + i], i, j, W, H, borderMm, minZ, maxZ);
             const idx = (j * W + i) * 3;
-            positions[idx + 0] = r * Math.sin(phi);
-            positions[idx + 2] = r * Math.cos(phi) - R;
+            positions[idx + 0] = r * sin[i];
+            positions[idx + 2] = r * cos[i] - R;
         }
     }
 }
@@ -516,34 +570,45 @@ export function buildMaskedMesh(W, H, pitchMm, thickness, cellMask) {
     const positions = new Float32Array(2 * W * H * 3);
     for(let j = 0; j < H; j++){
         for(let i = 0; i < W; i++){
-            const k = j * W + i;
-            const x = i * pitchMm, y = (H - 1 - j) * pitchMm;
-            positions.set([
-                x,
-                y,
-                thickness[k]
-            ], k * 3);
-            positions.set([
-                x,
-                y,
-                0
-            ], (W * H + k) * 3);
+            const k = j * W + i, f = k * 3, b = (W * H + k) * 3;
+            positions[f] = positions[b] = i * pitchMm;
+            positions[f + 1] = positions[b + 1] = (H - 1 - j) * pitchMm;
+            positions[f + 2] = thickness[k];
         }
     }
     const back = W * H;
     const inside = (i, j)=>i >= 0 && j >= 0 && i < CW && j < CH && cellMask[j * CW + i] === 1;
-    const indices = [];
+    let count = 0;
+    for(let j = 0; j < CH; j++){
+        for(let i = 0; i < CW; i++){
+            if (!inside(i, j)) continue;
+            count += 4;
+            if (!inside(i - 1, j)) count += 2;
+            if (!inside(i, j + 1)) count += 2;
+            if (!inside(i + 1, j)) count += 2;
+            if (!inside(i, j - 1)) count += 2;
+        }
+    }
+    const indices = new Uint32Array(count * 3);
+    let t = 0;
+    const triangle = (a, b, c)=>{
+        indices[t++] = a;
+        indices[t++] = b;
+        indices[t++] = c;
+    };
     const wall = (a, b)=>{
-        indices.push(b, a, a + back);
-        indices.push(b, a + back, b + back);
+        triangle(b, a, a + back);
+        triangle(b, a + back, b + back);
     };
     for(let j = 0; j < CH; j++){
         for(let i = 0; i < CW; i++){
             if (!inside(i, j)) continue;
             const v00 = j * W + i, v10 = v00 + 1;
             const v01 = v00 + W, v11 = v01 + 1;
-            indices.push(v00, v01, v11, v00, v11, v10);
-            indices.push(v00 + back, v11 + back, v01 + back, v00 + back, v10 + back, v11 + back);
+            triangle(v00, v01, v11);
+            triangle(v00, v11, v10);
+            triangle(v00 + back, v11 + back, v01 + back);
+            triangle(v00 + back, v10 + back, v11 + back);
             if (!inside(i - 1, j)) wall(v00, v01);
             if (!inside(i, j + 1)) wall(v01, v11);
             if (!inside(i + 1, j)) wall(v11, v10);
@@ -572,7 +637,7 @@ export function buildMaskedMesh(W, H, pitchMm, thickness, cellMask) {
     }
     return {
         positions,
-        indices: new Uint32Array(indices),
+        indices,
         vertexCount: 2 * W * H,
         triangleCount: indices.length / 3,
         bbox: {

@@ -1,8 +1,7 @@
-import { buildMaskedMesh, cleanDiagonalPinches, appendBoxMesh } from './mesh-generator.js';
+import { buildMaskedMesh, cleanDiagonalPinches, appendBoxMesh, capResolution } from './mesh-generator.js';
 export const MIN_PHOTO_ASPECT = 0.5;
 export const MAX_PHOTO_ASPECT = 2;
 export function nameTagLayout(p, photoAspect) {
-    const pitch = 1 / p.pixelsPerMm;
     const f = Math.max(1, p.borderMm);
     const d = Math.max(0, p.holeMm);
     const width = p.widthMm;
@@ -35,16 +34,19 @@ export function nameTagLayout(p, photoAspect) {
         y += bh;
     }
     const height = y + f;
-    const W = Math.round(width * p.pixelsPerMm) + 1;
-    const H = Math.round(height * p.pixelsPerMm) + 1;
+    const pixelsPerMm = capResolution(p.pixelsPerMm, width * height, 4);
+    const pitch = 1 / pixelsPerMm;
+    const W = Math.round(width * pixelsPerMm) + 1;
+    const H = Math.round(height * pixelsPerMm) + 1;
     const grid = (r)=>({
             ...r,
-            cols: Math.max(2, Math.round(r.w * p.pixelsPerMm) + 1),
-            rows: Math.max(2, Math.round(r.h * p.pixelsPerMm) + 1)
+            cols: Math.max(2, Math.round(r.w * pixelsPerMm) + 1),
+            rows: Math.max(2, Math.round(r.h * pixelsPerMm) + 1)
         });
     return {
         W,
         H,
+        pixelsPerMm,
         pitchMm: pitch,
         widthMm: (W - 1) * pitch,
         heightMm: (H - 1) * pitch,

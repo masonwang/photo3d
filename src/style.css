@@ -11,10 +11,19 @@
 }
 
 * { box-sizing: border-box; }
+/* Without this, any rule that sets display would show hidden elements. */
+[hidden] { display: none !important; }
 
 html, body {
   height: 100%;
   margin: 0;
+}
+
+/* On body, not #app: dialogs are attached outside it. */
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  accent-color: var(--accent);
 }
 
 #app {
@@ -22,8 +31,6 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-  color: var(--text);
   background: var(--bg);
 }
 
@@ -55,7 +62,18 @@ html, body {
   cursor: pointer;
 }
 
-.file-btn { display: inline-block; }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.file-btn { display: inline-block; position: relative; }
+/* Out of sight but still reachable with the Tab key. */
+.file-btn input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.file-btn:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .primary-btn {
   background: var(--accent);
@@ -63,7 +81,6 @@ html, body {
   border-color: var(--accent);
   font-weight: 600;
 }
-.primary-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .ghost-btn {
   background: white;
@@ -108,7 +125,7 @@ html, body {
   gap: 10px;
 }
 .control-row label {
-  flex: 0 0 110px;
+  flex: 0 0 100px;
   font-size: 12px;
   color: var(--text-2);
 }
@@ -117,8 +134,9 @@ html, body {
   min-width: 0;
 }
 .control-row .value {
-  flex: 0 0 50px;
+  flex: 0 0 60px;
   text-align: right;
+  white-space: nowrap;
   font: 12px ui-monospace, Menlo, monospace;
   color: var(--text);
 }
@@ -141,6 +159,8 @@ html, body {
 .selfie-btn { display: none; }
 @media (pointer: coarse) {
   .selfie-btn { display: inline-block; }
+  /* iOS zooms in on a text field with smaller type, and stays zoomed in. */
+  .control-row.text input { font-size: 16px; }
 }
 
 .contact {
@@ -173,6 +193,7 @@ html, body {
 .contact-copy:hover { border-color: var(--accent); color: var(--accent); }
 
 .preview-wrap {
+  container-type: inline-size;
   position: relative;
   background: var(--bg-2);
   min-height: 0;
@@ -183,6 +204,22 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+.preview-canvas.dropping::after {
+  content: 'Drop the photo to open it';
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 3;
 }
 .preview-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
@@ -204,13 +241,48 @@ html, body {
   margin-top: 6px;
 }
 
-.preview-toolbar {
+@media (pointer: coarse) {
+  .drop-hint { display: none; }
+}
+
+/* Overlays let the pointer through, so the model can be turned anywhere else. */
+.preview-top, .preview-bottom {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  inset: 12px;
   display: flex;
-  gap: 6px;
+  gap: 8px;
+  pointer-events: none;
   z-index: 2;
+}
+/* Toolbar and backlit controls on the right, the size warning left of them.
+   preview.ts shows the model below all that. */
+.preview-top {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  bottom: auto;
+  align-content: start;
+  align-items: start;
+  justify-items: end;
+}
+.preview-toolbar, .backlit-controls { grid-column: 2; pointer-events: auto; }
+.print-note { grid-column: 1; grid-row: 1 / span 2; justify-self: start; }
+/* All in one row if they fit, so that the model stays put when they appear. */
+@container (min-width: 760px) {
+  .preview-top { grid-template-columns: 1fr auto auto; }
+  .backlit-controls { grid-row: 1; }
+  .preview-toolbar { grid-column: 3; }
+}
+.preview-bottom {
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: flex-end;
+}
+
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .btn-group {
   display: inline-flex;
@@ -227,23 +299,18 @@ html, body {
   background: white;
 }
 .btn-group button + button { border-left: 1px solid var(--border); }
-.btn-group button.active {
+.btn-group button[aria-pressed=true] {
   background: var(--accent);
   color: white;
 }
 
 .backlit-controls {
   display: none;
-  position: absolute;
-  top: 50px;
-  right: 12px;
   background: rgba(12, 10, 8, 0.82);
   border: 1px solid rgba(255,255,255,0.12);
   border-radius: 8px;
-  padding: 8px 12px;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 2;
+  padding: 4px 12px;
+  gap: 14px;
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
@@ -251,7 +318,6 @@ html, body {
 .backlit-controls label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   font-size: 11px;
   color: rgba(255,255,255,0.75);
@@ -270,58 +336,43 @@ html, body {
 }
 
 .status-pill {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  background: rgba(0,0,0,0.7);
+  position: relative;
+  background: rgba(0,0,0,0.82);
   color: white;
   font-size: 11px;
   padding: 4px 10px;
   border-radius: 12px;
   opacity: 0;
-  transition: opacity 0.2s, bottom 0.2s, left 0.2s, transform 0.2s, font-size 0.2s, padding 0.2s;
-  pointer-events: none;
-  z-index: 2;
+  transition: opacity 0.2s;
 }
 .status-pill.show { opacity: 1; }
+.status-pill.working { padding-left: 26px; }
 
-/* Centered error state */
-.status-pill.error {
+/* In the middle: nothing to look at yet, or something went wrong. */
+.status-pill.busy, .status-pill.error {
+  position: absolute;
   bottom: 50%;
   left: 50%;
   transform: translate(-50%, 50%);
-  font-size: 13px;
-  font-weight: 500;
+  max-width: 80%;
   padding: 10px 20px;
-  border-radius: 24px;
-  background: rgba(180, 30, 30, 0.92);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
-  max-width: 60%;
-  text-align: center;
-  white-space: normal;
-}
-
-/* Prominent centered state for long-running operations */
-.status-pill.loading {
-  bottom: 50%;
-  left: 50%;
-  transform: translate(-50%, 50%);
-  font-size: 13px;
-  font-weight: 500;
-  padding: 10px 20px 10px 44px;
   border-radius: 24px;
   background: rgba(0, 0, 0, 0.82);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
 }
+.status-pill.busy { padding-left: 44px; }
+.status-pill.error { background: rgba(180, 30, 30, 0.92); }
 
-.status-pill.loading::before {
+.status-pill.busy::before, .status-pill.working::before {
   content: '';
   position: absolute;
-  left: 14px;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  margin-top: -8px;
+  left: 9px;
+  top: calc(50% - 5.5px);
+  width: 11px;
+  height: 11px;
   border: 2px solid rgba(255, 255, 255, 0.25);
   border-top-color: white;
   border-radius: 50%;
@@ -329,23 +380,37 @@ html, body {
   will-change: transform;
 }
 
+.status-pill.busy::before {
+  left: 14px;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+}
+
 @keyframes status-spin {
   to { transform: rotate(360deg); }
 }
 
 .preview-dims {
-  position: absolute;
-  bottom: 12px;
-  right: 12px;
+  margin-left: auto;
   background: rgba(0,0,0,0.55);
   color: white;
   font: 11px ui-monospace, Menlo, monospace;
   padding: 4px 10px;
   border-radius: 12px;
-  pointer-events: none;
-  z-index: 2;
   display: none;
 }
+.print-note {
+  max-width: 340px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #fff4dc;
+  border: 1px solid #e5b769;
+  color: #6b4508;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.print-note:empty { display: none; }
 
 .scale-label {
   color: white;
@@ -391,9 +456,54 @@ html, body {
 
 .common-params { margin-top: 0; }
 
+/* ── Photos of the box lamp ──────────────────────────────────────────────── */
+
+.sides-head { display: flex; justify-content: space-between; align-items: baseline; }
+.sides-head .link-btn { font-size: 12px; }
+.sides {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.side {
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.side span {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-2) center / cover;
+}
+.side.empty span::after {
+  content: '+';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: rgba(247, 246, 243, 0.75); /* fades the photo that it borrows */
+  color: var(--text-2);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
+.side[aria-pressed=true] { color: var(--accent); font-weight: 600; }
+.side[aria-pressed=true] span { outline: 2px solid var(--accent); }
+
+.print-tips { font-size: 12px; color: var(--text-2); }
+.print-tips summary { font-size: 13px; color: var(--accent); cursor: pointer; }
+.print-tips ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.45; }
+
 /* ── Real-print examples ─────────────────────────────────────────────────── */
 
-.demo-link {
+.link-btn {
   padding: 0;
   border: none;
   background: none;
@@ -401,7 +511,7 @@ html, body {
   font-size: 13px;
   cursor: pointer;
 }
-.demo-link:hover { text-decoration: underline; }
+.link-btn:hover { text-decoration: underline; }
 
 /* Side by side on wide screens; stacked and scrollable on narrow ones. */
 .example-dialog {
@@ -432,6 +542,7 @@ html, body {
 
 #depth-ai-btn {
   width: 100%;
+  margin-bottom: 8px;
   padding: 7px 12px;
   background: var(--bg-2);
   border: 1px solid var(--border);
@@ -444,38 +555,29 @@ html, body {
   border-color: var(--accent);
 }
 
-.depth-ai-note {
+.depth-ai-note, .shape-hint {
   font-size: 11px;
   color: var(--text-3);
   margin: 6px 0 0;
   line-height: 1.4;
 }
+.shape-hint { margin: -8px 0 16px; }
 
 /* ── Crop modal ─────────────────────────────────────────────────────────── */
 
-.crop-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-  padding: 16px;
-}
-
 .crop-modal {
+  padding: 0;
   background: var(--panel);
+  color: var(--text);
   border-radius: 10px;
   border: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  overflow: hidden;
+  overflow: auto;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
 }
+.crop-modal[open] { display: flex; flex-direction: column; }
+.crop-modal::backdrop { background: rgba(0, 0, 0, 0.72); }
 
 .crop-header {
   padding: 14px 18px 10px;
@@ -494,8 +596,10 @@ html, body {
 
 .crop-canvas {
   display: block;
+  align-self: center;
   cursor: crosshair;
   flex-shrink: 0;
+  touch-action: none; /* a finger selects instead of scrolling */
 }
 
 .crop-footer {
@@ -507,42 +611,11 @@ html, body {
   gap: 10px;
 }
 
-.crop-skip-btn {
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 14px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: white;
-  color: var(--text);
-  cursor: pointer;
-}
-.crop-skip-btn:hover { background: var(--bg-2); }
-
 .crop-footer-right {
   display: flex;
   gap: 8px;
   align-items: center;
 }
-
-.crop-face-btn {
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 14px;
-  border-radius: 6px;
-  border: 1px solid #d97706;
-  background: white;
-  color: #92400e;
-  cursor: pointer;
-  opacity: 0.6;
-}
-.crop-face-btn:hover:not(:disabled) { background: #fffbeb; }
-.crop-face-btn--ready {
-  opacity: 1;
-  background: #fffbeb;
-  color: #92400e;
-}
-.crop-face-btn:disabled { cursor: default; }
 
 @media (max-width: 700px) {
   .app-main {
@@ -555,8 +628,19 @@ html, body {
     border-bottom: 1px solid var(--border);
   }
   .example-dialog img { max-width: calc(100vw - 32px); max-height: none; }
+  /* No room side by side: the warning goes below the toolbar. */
+  .preview-top { grid-template-columns: 1fr; }
+  .preview-toolbar, .backlit-controls { grid-column: 1; }
+  .print-note { grid-row: auto; order: 1; }
+  .backlit-controls { width: 100%; }
+  .backlit-controls label { flex: 1; }
+  .backlit-controls input[type=range] { flex: 1; width: 0; } /* whatever room is left, or small phones cut the panel off */
+  .backlit-controls span { display: none; }
   /* Title on its own line; the (up to four) action buttons share the row below. */
   .app-header { flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
-  .header-actions { width: 100%; }
-  .header-actions > * { flex: 1; text-align: center; padding: 6px 4px; }
+  .header-actions { width: 100%; gap: 6px; }
+  .header-actions > * { flex: 1 1 auto; text-align: center; padding: 6px 4px; font-size: 12px; white-space: nowrap; }
+  /* The toolbar fits on one line, and the size readout clear of the scale bar. */
+  .btn-group button { padding: 5px 7px; }
+  .preview-dims .detail { display: none; }
 }

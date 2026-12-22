@@ -1,39 +1,22 @@
-import { pipeline } from '@huggingface/transformers';
-let _detector = null;
-async function getDetector(onProgress) {
-    if (_detector) return _detector;
-    _detector = await pipeline('object-detection', 'Xenova/yolos-tiny', {
-        progress_callback: (info)=>{
-            if (info.status === 'progress' && info.total) {
-                const pct = Math.round(info.loaded / info.total * 100);
-                onProgress?.(`Loading face model ${pct}%…`);
-            }
-        }
-    });
-    return _detector;
-}
-export async function detectFaceRegions(imgCanvas, onProgress) {
-    const detector = await getDetector(onProgress);
-    onProgress?.('Detecting faces…');
-    let results;
-    try {
-        results = await detector(imgCanvas, {
-            threshold: 0.35
-        });
-    } catch (e) {
-        console.error('[FaceDetect] inference error:', e);
-        return [];
-    }
-    const persons = results.filter((r)=>r.label === 'person');
-    if (persons.length === 0) return [];
-    return persons.map(({ box })=>{
-        const w = box.xmax - box.xmin;
-        const h = box.ymax - box.ymin;
-        return {
-            x: box.xmin,
-            y: box.ymin,
-            width: w,
-            height: h * 0.38
-        };
-    });
+import { infer } from './ai-runtime.js';
+import { smallCopy } from './image-processor.js';
+const INPUT_PX = 683;
+const MODEL = {
+    task: 'object-detection',
+    id: 'Xenova/yolos-tiny',
+    name: 'face model',
+    running: 'Looking for faces…',
+    longestEdge: INPUT_PX
+};
+const HEAD_SHARE = 0.38;
+export async function detectFaceRegions(photo, say) {
+    const image = smallCopy(photo, INPUT_PX);
+    return infer(MODEL, image, {
+        threshold: 0.35
+    }, say, (found)=>found.filter((d)=>d.label === 'person').map(({ box })=>({
+                x: box.xmin / image.width,
+                y: box.ymin / image.height,
+                w: (box.xmax - box.xmin) / image.width,
+                h: (box.ymax - box.ymin) * HEAD_SHARE / image.height
+            })));
 }

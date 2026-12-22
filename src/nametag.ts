@@ -21,7 +21,7 @@
 
 // Explicit .ts: the headless tests import this module directly (build.mjs
 // rewrites it to .js).
-import { buildMaskedMesh, cleanDiagonalPinches, appendBoxMesh, type Mesh } from './mesh-generator.ts';
+import { buildMaskedMesh, cleanDiagonalPinches, appendBoxMesh, capResolution, type Mesh } from './mesh-generator.ts';
 
 export type NameTagParams = {
   widthMm: number;
@@ -39,6 +39,7 @@ type Rect = { x: number; y: number; w: number; h: number }; // mm, y down from t
 export type NameTagLayout = {
   W: number;            // vertex grid columns
   H: number;            // vertex grid rows
+  pixelsPerMm: number;  // resolution used; below the requested value for a huge tag
   pitchMm: number;
   widthMm: number;      // actual (grid-snapped) outline size
   heightMm: number;
@@ -54,7 +55,6 @@ export const MIN_PHOTO_ASPECT = 0.5;
 export const MAX_PHOTO_ASPECT = 2;
 
 export function nameTagLayout(p: NameTagParams, photoAspect: number): NameTagLayout {
-  const pitch = 1 / p.pixelsPerMm;
   const f = Math.max(1, p.borderMm);
   const d = Math.max(0, p.holeMm);
   const width = p.widthMm;
@@ -75,15 +75,17 @@ export function nameTagLayout(p: NameTagParams, photoAspect: number): NameTagLay
   }
   const height = y + f;
 
-  const W = Math.round(width * p.pixelsPerMm) + 1;
-  const H = Math.round(height * p.pixelsPerMm) + 1;
+  const pixelsPerMm = capResolution(p.pixelsPerMm, width * height, 4);
+  const pitch = 1 / pixelsPerMm;
+  const W = Math.round(width * pixelsPerMm) + 1;
+  const H = Math.round(height * pixelsPerMm) + 1;
   const grid = (r: Rect) => ({
     ...r,
-    cols: Math.max(2, Math.round(r.w * p.pixelsPerMm) + 1),
-    rows: Math.max(2, Math.round(r.h * p.pixelsPerMm) + 1),
+    cols: Math.max(2, Math.round(r.w * pixelsPerMm) + 1),
+    rows: Math.max(2, Math.round(r.h * pixelsPerMm) + 1),
   });
   return {
-    W, H, pitchMm: pitch,
+    W, H, pixelsPerMm, pitchMm: pitch,
     widthMm: (W - 1) * pitch,
     heightMm: (H - 1) * pitch,
     cornerMm: Math.min(3, width / 4),

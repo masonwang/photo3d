@@ -6,7 +6,7 @@
 
     <!-- Primary SEO -->
     <title>Photo to Lithophane Converter | Free Online 3D Print Tool</title>
-    <meta name="description" content="Convert any photo into a print-ready 3D lithophane STL file in seconds. Adjust depth, brightness, borders, and base style. Runs entirely in your browser — no uploads, no account needed." />
+    <meta name="description" content="Turn any photo into a print-ready 3D lithophane STL in seconds: a name tag, night light, tealight cover, lamp, or a box lamp with a photo on every side. Runs entirely in your browser — no uploads, no account needed." />
     <meta name="keywords" content="lithophane generator, photo to lithophane, 3d print lithophane, STL converter, lithophane maker online, free lithophane tool, 3d printing photo" />
     <meta name="robots" content="index, follow" />
     <meta name="author" content="Photo to Lithophane" />
@@ -36,7 +36,7 @@
 
     <!-- Favicon & manifest -->
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="apple-touch-icon" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
 
     <!-- Preconnect to CDN origins used at runtime — shaves ~100–200 ms off first load -->
@@ -60,7 +60,7 @@
       "@type": "WebApplication",
       "name": "Photo to Lithophane Converter",
       "url": "https://mdxus.com/",
-      "description": "Convert any photo into a print-ready 3D lithophane STL file. Adjust depth, brightness, borders, and base style. Runs entirely in your browser — no file uploads, no account required.",
+      "description": "Turn any photo into a print-ready 3D lithophane STL file: a name tag, night light, tealight cover, lamp, or a box lamp with a photo on every side. Runs entirely in your browser — no file uploads, no account required.",
       "applicationCategory": "DesignApplication",
       "operatingSystem": "Any modern web browser",
       "browserRequirements": "Requires JavaScript. WebGPU optional for AI depth estimation.",
@@ -69,7 +69,7 @@
         "price": "0",
         "priceCurrency": "USD"
       },
-      "featureList": "Photo to lithophane conversion, AI-powered depth estimation (Depth Anything v2), Binary STL export, Interactive 3D preview, Multiple base styles"
+      "featureList": "Photo to lithophane conversion, AI-powered depth estimation (Depth Anything v2), Binary STL export, Interactive 3D preview, Print time estimate, Name tags, night lights, tealight covers, lamps and box lamps"
     }
     </script>
 
@@ -91,11 +91,9 @@
       <header class="app-header">
         <h1>Photo → Lithophane</h1>
         <div class="header-actions">
-          <label class="file-btn" for="file-input">Open photo</label>
-          <input id="file-input" type="file" accept="image/*,.heic,.heif" hidden />
+          <label class="file-btn">Open photo<input id="file-input" type="file" accept="image/*,.heic,.heif" /></label>
           <!-- Phones: opens the front camera directly. Hidden on desktop (capture is ignored there). -->
-          <label class="file-btn selfie-btn" for="selfie-input">Take selfie</label>
-          <input id="selfie-input" type="file" accept="image/*" capture="user" hidden />
+          <label class="file-btn selfie-btn">Take selfie<input id="selfie-input" type="file" accept="image/*" capture="user" /></label>
           <button type="button" id="crop-btn" disabled>Redo crop</button>
           <button type="button" id="download-btn" class="primary-btn" disabled>Download STL</button>
         </div>
@@ -107,29 +105,35 @@
         <section class="preview-wrap">
           <div id="preview-canvas" class="preview-canvas">
             <div class="preview-empty" id="preview-empty">
-              Open a photo to begin.<br/>
-              <small>Drag, scroll, and right-drag in here once a model loads.</small>
+              Open a photo to begin.
+              <small class="drop-hint">Or drop one here, or paste it.</small>
+              <small>Then drag to turn the model and scroll or pinch to zoom.</small>
             </div>
-            <div class="preview-toolbar">
-              <div class="btn-group" id="view-presets">
-                <button type="button" data-preset="front">Front</button>
-                <button type="button" data-preset="back">Back</button>
-                <button type="button" data-preset="top">Top</button>
-                <button type="button" data-preset="three-quarter" class="active">3/4</button>
+            <div class="preview-top">
+              <div id="print-note" class="print-note"></div>
+              <div class="preview-toolbar">
+                <div class="btn-group" id="view-presets">
+                  <button type="button" data-preset="front" aria-pressed="false">Front</button>
+                  <button type="button" data-preset="back" aria-pressed="false">Back</button>
+                  <button type="button" data-preset="top" aria-pressed="false">Top</button>
+                  <button type="button" data-preset="three-quarter" aria-pressed="true">3/4</button>
+                </div>
+                <div class="btn-group" id="render-modes">
+                  <button type="button" data-mode="lit" aria-pressed="true">Lit</button>
+                  <button type="button" data-mode="backlit" aria-pressed="false">Backlit</button>
+                  <button type="button" data-mode="wireframe" aria-pressed="false">Wire</button>
+                </div>
+                <button type="button" id="reset-view" class="ghost-btn" title="Reset view" aria-label="Reset view">↺</button>
               </div>
-              <div class="btn-group" id="render-modes">
-                <button type="button" data-mode="lit" class="active">Lit</button>
-                <button type="button" data-mode="backlit">Backlit</button>
-                <button type="button" data-mode="wireframe">Wire</button>
+              <div id="backlit-controls" class="backlit-controls">
+                <label>Contrast<input type="range" id="bl-contrast" min="0.5" max="5" step="0.1" value="1.3"><span id="bl-contrast-val">1.3</span></label>
+                <label>Brightness<input type="range" id="bl-brightness" min="0.3" max="2" step="0.05" value="1.00"><span id="bl-brightness-val">1.00</span></label>
               </div>
-              <button type="button" id="reset-view" class="ghost-btn" title="Reset view">↺</button>
             </div>
-            <div id="backlit-controls" class="backlit-controls">
-              <label>Contrast<input type="range" id="bl-contrast" min="0.5" max="5" step="0.1" value="2.2"><span id="bl-contrast-val">2.2</span></label>
-              <label>Brightness<input type="range" id="bl-brightness" min="0.3" max="2" step="0.05" value="1.00"><span id="bl-brightness-val">1.00</span></label>
+            <div class="preview-bottom">
+              <div id="status-pill" class="status-pill" role="status"></div>
+              <div id="preview-dims" class="preview-dims"></div>
             </div>
-            <div id="status-pill" class="status-pill"></div>
-            <div id="preview-dims" class="preview-dims"></div>
           </div>
         </section>
       </main>

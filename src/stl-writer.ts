@@ -16,7 +16,14 @@
 
 import type { Mesh } from './mesh-generator';
 
-export function meshToBinaryStl(mesh: Mesh, headerText = 'lithophane-app'): ArrayBuffer {
+/**
+ * `plate` is the edge of the picture that goes on the build plate. 'top' suits
+ * the name tag, whose hole end is the straight one. A shape that stands on a
+ * foot has to be printed standing on it: 'bottom'.
+ */
+export function meshToBinaryStl(
+  mesh: Mesh, headerText = 'lithophane-app', plate: 'top' | 'bottom' = 'top',
+): ArrayBuffer {
   const triCount = mesh.triangleCount;
   const buf = new ArrayBuffer(84 + 50 * triCount);
   const view = new DataView(buf);
@@ -35,17 +42,20 @@ export function meshToBinaryStl(mesh: Mesh, headerText = 'lithophane-app'): Arra
   // Vertical-orientation transform: rotate the flat XY-plane lithophane so it
   // stands upright for printing. Mesh coords: X=width, Y=height, Z=thickness.
   // After transform: X=width, Y=thickness, Z=height (image stands on build plate).
-  // Transform: (x, y, z) -> (x, z, maxY - y).  Det = +1, so winding is preserved.
-  const maxY = mesh.bbox.max[1];
+  //   top edge down:    (x, y, z) -> (x,  z, maxY - y)
+  //   bottom edge down: (x, y, z) -> (x, -z, y - minY)
+  // Both are rotations (det = +1), so the winding is preserved.
+  const up = plate === 'top' ? -1 : 1;
+  const zero = plate === 'top' ? mesh.bbox.max[1] : mesh.bbox.min[1];
 
   for (let t = 0; t < triCount; t++) {
     const i0 = idx[t * 3 + 0] * 3;
     const i1 = idx[t * 3 + 1] * 3;
     const i2 = idx[t * 3 + 2] * 3;
 
-    const v0x = pos[i0],     v0y = pos[i0 + 2], v0z = maxY - pos[i0 + 1];
-    const v1x = pos[i1],     v1y = pos[i1 + 2], v1z = maxY - pos[i1 + 1];
-    const v2x = pos[i2],     v2y = pos[i2 + 2], v2z = maxY - pos[i2 + 1];
+    const v0x = pos[i0],     v0y = -up * pos[i0 + 2], v0z = up * (pos[i0 + 1] - zero);
+    const v1x = pos[i1],     v1y = -up * pos[i1 + 2], v1z = up * (pos[i1 + 1] - zero);
+    const v2x = pos[i2],     v2y = -up * pos[i2 + 2], v2z = up * (pos[i2 + 1] - zero);
 
     // Edge vectors
     const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;

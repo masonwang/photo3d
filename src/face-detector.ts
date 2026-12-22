@@ -1,63 +1,39 @@
 /**
- * Face / person region detection via Transformers.js (YOLOS-tiny, COCO).
- * Works for frontal, profile, and partial-body shots. Falls back gracefully
- * when the model fails to download or finds nothing.
- *
- * The returned regions are in source-image pixel coordinates.
- * Head region is estimated as the top 38% of each detected person bbox.
+ * Person detection via YOLOS-tiny (COCO classes; see ai-runtime.ts for where it
+ * runs). Works for frontal, profile and partial-body shots.
  */
 
-import { pipeline } from '@huggingface/transformers';
+import { infer, type Model, type Say } from './ai-runtime';
+import { smallCopy } from './image-processor';
 
-export type FaceRegion = { x: number; y: number; width: number; height: number };
+// The size the model is meant for: 512 x 683 for a 3:4 photo. Larger is much
+// slower (34 s instead of 3 at 1333 px in Safari) and finds fewer people.
+const INPUT_PX = 683;
 
-// Singleton — loaded once, reused across modal opens.
-let _detector: ((img: HTMLCanvasElement, opts: object) => Promise<DetectionResult[]>) | null = null;
+const MODEL: Model = {
+  task: 'object-detection',
+  id: 'Xenova/yolos-tiny',
+  name: 'face model',
+  running: 'Looking for faces…',
+  longestEdge: INPUT_PX,
+};
 
-interface DetectionBox { xmin: number; ymin: number; xmax: number; ymax: number }
-interface DetectionResult { label: string; score: number; box: DetectionBox }
+// The head is taken to be the top 38 % of a detected person.
+const HEAD_SHARE = 0.38;
 
-async function getDetector(
-  onProgress?: (msg: string) => void,
-): Promise<(img: HTMLCanvasElement, opts: object) => Promise<DetectionResult[]>> {
-  if (_detector) return _detector;
-  _detector = await pipeline(
-    'object-detection',
-    'Xenova/yolos-tiny',
-    {
-      progress_callback: (info: { status: string; loaded?: number; total?: number }) => {
-        if (info.status === 'progress' && info.total) {
-          const pct = Math.round((info.loaded! / info.total) * 100);
-          onProgress?.(`Loading face model ${pct}%…`);
-        }
-      },
-    },
-  ) as unknown as (img: HTMLCanvasElement, opts: object) => Promise<DetectionResult[]>;
-  return _detector;
-}
+/** A head region, in 0..1 photo coordinates. */
+export type FaceRegion = { x: number; y: number; w: number; h: number };
 
-export async function detectFaceRegions(
-  imgCanvas: HTMLCanvasElement,
-  onProgress?: (msg: string) => void,
-): Promise<FaceRegion[]> {
-  const detector = await getDetector(onProgress);
-  onProgress?.('Detecting faces…');
+type Detection = { label: string; box: { xmin: number; ymin: number; xmax: number; ymax: number } };
 
-  let results: DetectionResult[];
-  try {
-    results = await detector(imgCanvas, { threshold: 0.35 });
-  } catch (e) {
-    console.error('[FaceDetect] inference error:', e);
-    return [];
-  }
-
-  const persons = results.filter(r => r.label === 'person');
-  if (persons.length === 0) return [];
-
-  // Map each person bbox to an estimated head/face region (top ~38%)
-  return persons.map(({ box }) => {
-    const w = box.xmax - box.xmin;
-    const h = box.ymax - box.ymin;
-    return { x: box.xmin, y: box.ymin, width: w, height: h * 0.38 };
-  });
+export async function detectFaceRegions(photo: HTMLCanvasElement, say: Say): Promise<FaceRegion[]> {
+  const image = smallCopy(photo, INPUT_PX);
+  return infer(MODEL, image, { threshold: 0.35 }, say, (found: Detection[]) => found
+    .filter(d => d.label === 'person')
+    .map(({ box }) => ({
+      x: box.xmin / image.width,
+      y: box.ymin / image.height,
+      w: (box.xmax - box.xmin) / image.width,
+      h: (box.ymax - box.ymin) * HEAD_SHARE / image.height,
+    })));
 }

@@ -13,7 +13,7 @@ import { dirname, resolve } from 'node:path';
 
 import { buildMesh } from '../src/mesh-generator.ts';
 import { meshToBinaryStl, validateBinaryStlBuffer } from '../src/stl-writer.ts';
-import { rgbaToLuminance, resampleRgba } from '../src/image-processor.ts';
+import { applyImageParams, evenMap, reliefBrightness, resample, rgbaToGrey } from '../src/image-processor.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -133,11 +133,11 @@ for (const c of cases) {
     mirror: true, invert: false, gamma: 1.4, brightness: 0, contrast: 10,
     smoothingPx: 1,
   };
-  // Downsample to a print grid, then convert to luminance.
+  // Sample onto a print grid, then apply the Image settings.
   const gridW = 80;
   const gridH = Math.round(gridW * IH / IW);
-  const resampled = resampleRgba(rgba, gridW, gridH);
-  const lum = rgbaToLuminance(resampled, params);
+  const grey = resample(rgbaToGrey(rgba), IW, IH, evenMap(gridW, 0, 1), evenMap(gridH, 0, 1));
+  const lum = applyImageParams(reliefBrightness(grey, null, params), gridW, gridH, params);
 
   // Luminance range sanity.
   let lmin = Infinity, lmax = -Infinity;
@@ -154,6 +154,15 @@ for (const c of cases) {
   console.log(`  mesh      : ${mesh.vertexCount} verts, ${mesh.triangleCount} tris`);
   console.log(`  STL bytes : ${buf.byteLength} (${err ?? 'OK'})`);
   if (err) allOk = false;
+
+  // The photo is dark at the top left and bright at the bottom right. Mirrored,
+  // the print must be thick at the top right and thin at the bottom left. (Grid
+  // rows run top to bottom; the outermost ring is clamped, so look inside it.)
+  const zAt = (i, j) => mesh.positions[(j * gridW + i) * 3 + 2];
+  const thick = zAt(gridW - 3, 2), thin = zAt(2, gridH - 3);
+  const polarityOk = thick > 2.8 && thin < 1.0;
+  console.log(`  polarity  : ${polarityOk ? 'OK' : 'FAIL'} (dark corner ${thick.toFixed(2)} mm, bright corner ${thin.toFixed(2)} mm)`);
+  if (!polarityOk) allOk = false;
 
   // Manifold + winding on the integrated mesh.
   const edges = new Map();

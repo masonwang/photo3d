@@ -15,10 +15,12 @@ Checks per file:
                    (STL is vertical: X=width, Y=thickness, Z=height)
   - radial shell : curved panels/lamp — every vertex lies between radius R and
                    R + maxThickness of the cylinder axis (STL x=0, y=-R, along Z)
+  - square shell : box lamp — the same with the larger of |x| and |y| from the axis:
+                   nothing inside the inner square, nothing outside the posts
   - volume       : signed volume (divergence theorem) is positive => closed,
                    outward-facing, consistently wound
-  - Euler number : V - E + F == expected (2 for a panel, 0 for the lamp tube
-                   or a name tag with a hanging hole)
+  - Euler number : V - E + F == expected (2 for a panel, 0 for the lamp and box
+                   tubes or a name tag with a hanging hole)
 """
 import math
 import struct
@@ -30,7 +32,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 TESTS = HERE / "tests"
 
-# Keep in sync with the parameters in tests/verify.mjs and tests/verify-curved.mjs.
+# Keep in sync with the parameters in tests/verify*.mjs.
 EXPECTED = [
     {"name": "test_no_border.stl", "y_extent_mm": 3.0},
     {"name": "test_with_border.stl", "y_extent_mm": 3.0},
@@ -39,6 +41,8 @@ EXPECTED = [
     {"name": "test_curved_border.stl", "shell": (50 / (2 * math.pi / 3), 3.0)},
     {"name": "test_curved_focus.stl", "shell": (60 / (math.pi / 2), 3.0)},
     {"name": "test_lamp.stl", "shell": (50.0, 3.0), "chi": 0},
+    {"name": "test_lamp_focus.stl", "shell": (50.0, 3.0), "chi": 0},
+    {"name": "test_box.stl", "shell": (20.0, 2.0), "square": True, "chi": 0},
     {"name": "test_nametag.stl", "y_extent_mm": 2.6, "chi": 0},
     {"name": "test_nametag_nohole.stl", "y_extent_mm": 2.6},
 ]
@@ -86,7 +90,7 @@ def dedup_vertices(tris):
     return verts, faces
 
 
-def check(path: Path, y_extent_mm=None, shell=None, chi_expected=2) -> bool:
+def check(path: Path, y_extent_mm=None, shell=None, square=False, chi_expected=2) -> bool:
     print(f"\n=== {path.name} ===")
     if not path.exists():
         print(f"  MISSING: {path}")
@@ -163,15 +167,22 @@ def check(path: Path, y_extent_mm=None, shell=None, chi_expected=2) -> bool:
         else:
             print(f"  y extent    : OK (~{y_extent_mm} mm)")
 
-    # --- Radial shell (curved panels) ---
+    # --- Radial shell (curved panels), square shell (box) ---
     if shell is not None:
         R, t_max = shell
-        r = np.hypot(verts[:, 0], verts[:, 1] + R)
+        x, y = np.abs(verts[:, 0]), np.abs(verts[:, 1] + R)
+        r = np.maximum(x, y) if square else np.hypot(x, y)
+        name = "square shell" if square else "radial shell"
         if r.min() < R - 1e-3 or r.max() > R + t_max + 1e-3:
-            print(f"  radial shell: FAIL (r {r.min():.3f}..{r.max():.3f}, expected {R:.3f}..{R + t_max:.3f})")
+            print(f"  {name}: FAIL (r {r.min():.3f}..{r.max():.3f}, expected {R:.3f}..{R + t_max:.3f})")
             ok = False
         else:
-            print(f"  radial shell: OK (r {r.min():.3f}..{r.max():.3f} mm)")
+            print(f"  {name}: OK (r {r.min():.3f}..{r.max():.3f} mm)")
+        # The box's four corner posts are solid, from top to bottom.
+        corners = np.sum((x > R + t_max - 1e-3) & (y > R + t_max - 1e-3)) if square else 0
+        if square and (corners < 8 or abs(r.max() - (R + t_max)) > 1e-3 or abs(r.min() - R) > 1e-3):
+            print(f"  corner posts: FAIL ({corners} corner vertices)")
+            ok = False
 
     # --- Signed volume (divergence theorem) ---
     # V = (1/6) * sum( v0 . (v1 x v2) ). Positive => closed & outward-wound.
@@ -202,6 +213,7 @@ def main():
                 TESTS / spec["name"],
                 y_extent_mm=spec.get("y_extent_mm"),
                 shell=spec.get("shell"),
+                square=spec.get("square", False),
                 chi_expected=spec.get("chi", 2),
             )
         except Exception as exc:  # noqa: BLE001

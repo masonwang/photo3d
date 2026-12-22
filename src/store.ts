@@ -16,9 +16,15 @@ export type Params = {
   // Shape-specific
   arcDeg: number;
   heightMm: number;  // 0 = auto from image aspect ratio
+  copies: number;       // cylinder: times the photo is repeated around it, 0 = auto
+  fitHeightMm: number;  // cylinder: auto repeats it until it is no taller than this
+  // AI depth, mixed with the photo while it is switched on
+  depthMix: number;   // 0 = photo only .. 1 = depth only
+  nearThin: boolean;  // near parts thin instead of thick
   // Image processing
   mirror: boolean;
-  invert: boolean;
+  autoTone: boolean;  // photo: use the full range, and brighten it if it is dark
+  invert: boolean;    // photo: bright parts thick instead of thin
   gamma: number;
   brightness: number; // -100 .. 100
   contrast: number;   // -100 .. 100
@@ -33,8 +39,6 @@ export type Params = {
   tagName: string;   // text on the name band ('' = no band)
   holeMm: number;    // hanging-hole diameter (0 = no hole)
   textMm: number;    // letter height
-  // Output
-  asciiStl: boolean;
 };
 
 export const defaultParams: Params = {
@@ -44,8 +48,13 @@ export const defaultParams: Params = {
   pixelsPerMm: 4,
   arcDeg: 90,
   heightMm: 0,
+  copies: 1,
+  fitHeightMm: 256,
+  depthMix: 0.35,
+  nearThin: false,
   mirror: false,
-  invert: true,
+  autoTone: true,
+  invert: false,
   gamma: 1.0,
   brightness: 0,
   contrast: 30,
@@ -57,26 +66,31 @@ export const defaultParams: Params = {
   tagName: '',
   holeMm: 4,
   textMm: 7,
-  asciiStl: false,
 };
 
 // Hot-path keys: change recomputes Z values on the existing mesh — instant.
 export const HOT_KEYS = new Set<keyof Params>([
   'minThicknessMm',
   'maxThicknessMm',
+  'depthMix',
+  'nearThin',
+  'autoTone',
   'gamma',
   'brightness',
   'contrast',
-  'mirror',
   'invert',
   'smoothingPx',
 ]);
 
 // Cold-path keys: change requires rebuilding the mesh structure — debounced.
+// `mirror` is here because it moves the face-focused columns of a lamp.
 export const COLD_KEYS = new Set<keyof Params>([
+  'mirror',
   'widthMm',
   'arcDeg',
   'heightMm',
+  'copies',
+  'fitHeightMm',
   'pixelsPerMm',
   'borderMm',
   'baseExtendMm',

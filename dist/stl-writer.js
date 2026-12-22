@@ -1,4 +1,4 @@
-export function meshToBinaryStl(mesh, headerText = 'lithophane-app') {
+export function meshToBinaryStl(mesh, headerText = 'lithophane-app', plate = 'top') {
     const triCount = mesh.triangleCount;
     const buf = new ArrayBuffer(84 + 50 * triCount);
     const view = new DataView(buf);
@@ -9,14 +9,15 @@ export function meshToBinaryStl(mesh, headerText = 'lithophane-app') {
     let offset = 84;
     const pos = mesh.positions;
     const idx = mesh.indices;
-    const maxY = mesh.bbox.max[1];
+    const up = plate === 'top' ? -1 : 1;
+    const zero = plate === 'top' ? mesh.bbox.max[1] : mesh.bbox.min[1];
     for(let t = 0; t < triCount; t++){
         const i0 = idx[t * 3 + 0] * 3;
         const i1 = idx[t * 3 + 1] * 3;
         const i2 = idx[t * 3 + 2] * 3;
-        const v0x = pos[i0], v0y = pos[i0 + 2], v0z = maxY - pos[i0 + 1];
-        const v1x = pos[i1], v1y = pos[i1 + 2], v1z = maxY - pos[i1 + 1];
-        const v2x = pos[i2], v2y = pos[i2 + 2], v2z = maxY - pos[i2 + 1];
+        const v0x = pos[i0], v0y = -up * pos[i0 + 2], v0z = up * (pos[i0 + 1] - zero);
+        const v1x = pos[i1], v1y = -up * pos[i1 + 2], v1z = up * (pos[i1 + 1] - zero);
+        const v2x = pos[i2], v2y = -up * pos[i2 + 2], v2z = up * (pos[i2 + 1] - zero);
         const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
         const e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
         let nx = e1y * e2z - e1z * e2y;

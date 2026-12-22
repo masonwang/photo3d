@@ -1,8 +1,63 @@
 import { ParamStore } from './store.js';
+import { LAYER_MM } from './print-time.js';
+const mm = (v)=>`${v.toFixed(0)} mm`;
+const autoMm = (v)=>v === 0 ? 'auto' : mm(v);
+const diameter = (min, max, step)=>({
+        kind: 'range',
+        key: 'widthMm',
+        label: 'Diameter',
+        min,
+        max,
+        step,
+        format: mm,
+        toDisplay: (s)=>Math.round(s / Math.PI),
+        toStore: (d)=>d * Math.PI
+    });
+const height = (max)=>({
+        kind: 'range',
+        key: 'heightMm',
+        label: 'Height',
+        min: 0,
+        max,
+        step: 1,
+        format: autoMm
+    });
+const photosAround = {
+    kind: 'range',
+    key: 'copies',
+    label: 'Photos around',
+    min: 0,
+    max: 6,
+    step: 1,
+    format: (v)=>v === 0 ? 'auto' : `${v}`
+};
+const LOOK = {
+    depthMix: 0.35,
+    nearThin: false,
+    mirror: false,
+    autoTone: true,
+    invert: false,
+    gamma: 1.0,
+    brightness: 0,
+    contrast: 30,
+    smoothingPx: 1
+};
+const CURVED = {
+    ...LOOK,
+    heightMm: 0,
+    minThicknessMm: 0.5,
+    maxThicknessMm: 2.0,
+    pixelsPerMm: 4,
+    borderMm: 0,
+    baseTabWidthMm: 0
+};
 export const SHAPES = [
     {
         id: 'nametag',
         name: 'Name tag',
+        kind: 'tag',
+        standsOn: 'top',
+        hint: 'The thin bars keep it upright while it prints. Snap them off afterwards.',
         shapeGroups: [
             {
                 title: 'Name tag',
@@ -45,6 +100,7 @@ export const SHAPES = [
             }
         ],
         defaults: {
+            ...LOOK,
             widthMm: 40,
             heightMm: 0,
             minThicknessMm: 0.6,
@@ -55,19 +111,15 @@ export const SHAPES = [
             textMm: 7,
             baseExtendMm: 5,
             baseHeightMm: 1,
-            baseTabWidthMm: 1.2,
-            mirror: false,
-            invert: true,
-            gamma: 1.0,
-            brightness: 0,
-            contrast: 30,
-            smoothingPx: 1,
-            asciiStl: false
+            baseTabWidthMm: 1.2
         }
     },
     {
-        id: 'lamp',
-        name: 'Lamp',
+        id: 'nightlight',
+        name: 'Night light',
+        kind: 'curved',
+        standsOn: 'bottom',
+        hint: 'Stands on its own. Put a small LED light behind it.',
         shapeGroups: [
             {
                 title: 'Geometry',
@@ -75,44 +127,83 @@ export const SHAPES = [
                     {
                         kind: 'range',
                         key: 'widthMm',
-                        label: 'Diameter',
-                        min: 20,
-                        max: 300,
+                        label: 'Width',
+                        min: 50,
+                        max: 200,
                         step: 5,
-                        format: (v)=>`${v.toFixed(0)} mm`,
-                        toDisplay: (s)=>Math.round(s / Math.PI),
-                        toStore: (d)=>d * Math.PI
+                        format: mm
                     },
+                    height(250),
                     {
                         kind: 'range',
-                        key: 'heightMm',
-                        label: 'Height',
-                        min: 0,
-                        max: 300,
-                        step: 1,
-                        format: (v)=>v === 0 ? 'auto' : `${v.toFixed(0)} mm`
+                        key: 'arcDeg',
+                        label: 'Bend',
+                        min: 60,
+                        max: 150,
+                        step: 5,
+                        format: (v)=>`${v.toFixed(0)}°`
                     }
                 ]
             }
         ],
         defaults: {
+            ...CURVED,
+            widthMm: 100,
+            arcDeg: 90,
+            copies: 1,
+            baseExtendMm: 5,
+            baseHeightMm: 3
+        }
+    },
+    {
+        id: 'tealight',
+        name: 'Tealight cover',
+        kind: 'curved',
+        standsOn: 'top',
+        hint: 'For LED tealights only: a real flame would melt it.',
+        shapeGroups: [
+            {
+                title: 'Geometry',
+                controls: [
+                    diameter(45, 100, 1),
+                    height(150),
+                    photosAround
+                ]
+            }
+        ],
+        defaults: {
+            ...CURVED,
+            widthMm: 60 * Math.PI,
+            arcDeg: 360,
+            copies: 0,
+            fitHeightMm: 90,
+            baseExtendMm: 2,
+            baseHeightMm: 2
+        }
+    },
+    {
+        id: 'lamp',
+        name: 'Lamp',
+        kind: 'curved',
+        standsOn: 'top',
+        shapeGroups: [
+            {
+                title: 'Geometry',
+                controls: [
+                    diameter(20, 300, 5),
+                    height(300),
+                    photosAround
+                ]
+            }
+        ],
+        defaults: {
+            ...CURVED,
             widthMm: 100 * Math.PI,
             arcDeg: 360,
-            heightMm: 0,
-            minThicknessMm: 0.5,
-            maxThicknessMm: 2.0,
-            pixelsPerMm: 4,
-            borderMm: 0,
+            copies: 0,
+            fitHeightMm: 256,
             baseExtendMm: 2,
-            baseHeightMm: 2,
-            baseTabWidthMm: 0,
-            mirror: false,
-            invert: true,
-            gamma: 1.0,
-            brightness: 0,
-            contrast: 30,
-            smoothingPx: 1,
-            asciiStl: false
+            baseHeightMm: 2
         },
         examples: [
             {
@@ -124,14 +215,73 @@ export const SHAPES = [
                 alt: 'Printed lithophane lamp, lit from inside, showing a child pointing upward'
             }
         ]
+    },
+    {
+        id: 'box',
+        name: 'Box lamp',
+        kind: 'box',
+        standsOn: 'top',
+        hint: 'Put a small LED light inside.',
+        shapeGroups: [
+            {
+                title: 'Geometry',
+                controls: [
+                    {
+                        kind: 'range',
+                        key: 'widthMm',
+                        label: 'Inside width',
+                        min: 40,
+                        max: 150,
+                        step: 1,
+                        format: mm
+                    },
+                    {
+                        kind: 'range',
+                        key: 'heightMm',
+                        label: 'Height',
+                        min: 40,
+                        max: 250,
+                        step: 1,
+                        format: mm
+                    }
+                ]
+            }
+        ],
+        defaults: {
+            ...CURVED,
+            widthMm: 71,
+            heightMm: 100,
+            baseExtendMm: 2,
+            baseHeightMm: 2
+        }
     }
 ];
+const PRINT_TIPS = [
+    'White or another light filament lets the light through.',
+    'Print it solid (100% infill), or the pattern inside shows when it is lit.',
+    `Use a 0.4 mm nozzle and layers of ${LAYER_MM} mm or less. The print time shown is for ${LAYER_MM} mm.`,
+    'Leave it standing as it comes, without supports: they would scar the picture.'
+];
+function buildPrintTips(container) {
+    const tips = document.createElement('details');
+    tips.className = 'control-group print-tips';
+    const title = document.createElement('summary');
+    title.textContent = 'How to print it';
+    const list = document.createElement('ul');
+    for (const text of PRINT_TIPS){
+        const item = document.createElement('li');
+        item.textContent = text;
+        list.append(item);
+    }
+    tips.append(title, list);
+    container.append(tips);
+}
 function buildExamples(examples, container) {
     const wrap = document.createElement('div');
     wrap.className = 'control-group';
     const link = document.createElement('button');
     link.type = 'button';
-    link.className = 'demo-link';
+    link.className = 'link-btn';
     link.textContent = 'See real-world demo →';
     link.addEventListener('click', ()=>openExamples(examples));
     wrap.appendChild(link);
@@ -150,6 +300,43 @@ function openExamples(examples) {
     dlg.addEventListener('close', ()=>dlg.remove());
     document.body.appendChild(dlg);
     dlg.showModal();
+}
+export function mountSides(host, names, onSelect, onRemove) {
+    const title = document.createElement('h3');
+    title.textContent = 'Photos';
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'link-btn';
+    removeBtn.textContent = 'Use the front photo here';
+    removeBtn.addEventListener('click', onRemove);
+    const head = document.createElement('div');
+    head.className = 'sides-head';
+    head.append(title, removeBtn);
+    const row = document.createElement('div');
+    row.className = 'sides';
+    const buttons = names.map((name, i)=>{
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'side';
+        btn.dataset.side = String(i);
+        btn.append(document.createElement('span'), name[0].toUpperCase() + name.slice(1));
+        btn.addEventListener('click', ()=>onSelect(i));
+        return btn;
+    });
+    row.append(...buttons);
+    const hint = document.createElement('p');
+    hint.className = 'depth-ai-note';
+    hint.textContent = 'Open photo and Redo crop work on the selected side. Choose several photos at once to fill more sides.';
+    host.replaceChildren(head, row, hint);
+    return (sides, selected)=>{
+        sides.forEach(({ picture, own }, i)=>{
+            buttons[i].classList.toggle('empty', !own);
+            buttons[i].setAttribute('aria-pressed', String(i === selected));
+            buttons[i].title = own ? '' : 'Add a photo';
+            buttons[i].querySelector('span').style.backgroundImage = picture ? `url(${picture})` : '';
+        });
+        removeBtn.hidden = !(selected > 0 && sides[selected].own && sides[0].own);
+    };
 }
 const COMMON_GROUPS = [
     {
@@ -194,8 +381,13 @@ const COMMON_GROUPS = [
             },
             {
                 kind: 'toggle',
+                key: 'autoTone',
+                label: 'Auto brightness'
+            },
+            {
+                kind: 'toggle',
                 key: 'invert',
-                label: 'Invert'
+                label: 'Invert photo'
             },
             {
                 kind: 'range',
@@ -237,12 +429,15 @@ const COMMON_GROUPS = [
     },
     {
         title: 'Border',
+        shapes: [
+            'nametag'
+        ],
         controls: [
             {
                 kind: 'range',
                 key: 'borderMm',
                 label: 'Border width',
-                min: 0,
+                min: 1,
                 max: 8,
                 step: 0.5,
                 format: (v)=>`${v.toFixed(1)} mm`
@@ -251,10 +446,6 @@ const COMMON_GROUPS = [
     },
     {
         title: 'Base',
-        shapes: [
-            'lamp',
-            'nametag'
-        ],
         controls: [
             {
                 kind: 'range',
@@ -289,12 +480,23 @@ const COMMON_GROUPS = [
         ]
     },
     {
-        title: 'Output',
+        title: 'AI Depth',
         controls: [
             {
+                kind: 'range',
+                key: 'depthMix',
+                label: 'Depth mix',
+                min: 0,
+                max: 100,
+                step: 1,
+                format: (v)=>`${v.toFixed(0)}%`,
+                toDisplay: (s)=>Math.round(s * 100),
+                toStore: (d)=>d / 100
+            },
+            {
                 kind: 'toggle',
-                key: 'asciiStl',
-                label: 'ASCII STL (debug)'
+                key: 'nearThin',
+                label: 'Swap near and far'
             }
         ]
     }
@@ -410,6 +612,7 @@ export function mountControls(host, store, onShapeChange) {
     shapeSectionEl.appendChild(shapeLabel);
     const select = document.createElement('select');
     select.className = 'shape-select';
+    select.setAttribute('aria-label', 'Shape');
     for (const s of SHAPES){
         const opt = document.createElement('option');
         opt.value = s.id;
@@ -418,6 +621,15 @@ export function mountControls(host, store, onShapeChange) {
     }
     shapeSectionEl.appendChild(select);
     host.appendChild(shapeSectionEl);
+    const photosHost = document.createElement('div');
+    photosHost.className = 'control-group';
+    shapeOnlyGroups.push({
+        el: photosHost,
+        shapes: [
+            'box'
+        ]
+    });
+    host.appendChild(photosHost);
     const shapeParamsHost = document.createElement('div');
     host.appendChild(shapeParamsHost);
     function renderShapeParams(shape) {
@@ -430,14 +642,23 @@ export function mountControls(host, store, onShapeChange) {
         shapeKeys = new Set();
         shapeParamsHost.innerHTML = '';
         buildGroups(shape.shapeGroups, shapeParamsHost, shapeKeys);
+        if (shape.hint) {
+            const hint = document.createElement('p');
+            hint.className = 'shape-hint';
+            hint.textContent = shape.hint;
+            shapeParamsHost.appendChild(hint);
+        }
         if (shape.examples?.length) buildExamples(shape.examples, shapeParamsHost);
+        buildPrintTips(shapeParamsHost);
     }
     renderShapeParams(currentShape);
     const customizeWrap = document.createElement('div');
     customizeWrap.className = 'customize-wrap';
     const customizeBtn = document.createElement('button');
+    customizeBtn.type = 'button';
     customizeBtn.className = 'customize-btn';
     customizeBtn.textContent = 'Customize ▸';
+    customizeBtn.setAttribute('aria-expanded', 'false');
     customizeWrap.appendChild(customizeBtn);
     host.appendChild(customizeWrap);
     const commonHost = document.createElement('div');
@@ -451,6 +672,7 @@ export function mountControls(host, store, onShapeChange) {
         const open = !commonHost.hidden;
         commonHost.hidden = open;
         customizeBtn.textContent = open ? 'Customize ▸' : 'Customize ▾';
+        customizeBtn.setAttribute('aria-expanded', String(!open));
     });
     const resetWrap = document.createElement('div');
     resetWrap.className = 'control-group';
@@ -512,26 +734,27 @@ export function mountControls(host, store, onShapeChange) {
     select.addEventListener('change', ()=>{
         const shape = SHAPES.find((s)=>s.id === select.value) ?? SHAPES[0];
         currentShape = shape;
-        store.setMany({
-            ...shape.defaults
-        });
+        onShapeChange(shape);
+        store.setMany(Object.fromEntries(Object.entries(shape.defaults).filter(([key])=>!(key in LOOK))));
         renderShapeParams(shape);
         showGroupsFor(shape.id);
         refreshInputs();
-        onShapeChange(shape.id);
     });
     return {
-        commonHost
+        commonHost,
+        photosHost
     };
 }
-export function showStatus(host, text, hideAfterMs = 1500, type = 'info') {
+let statusTimer;
+export function showStatus(host, text, kind = 'info', hideAfterMs = 1500) {
+    window.clearTimeout(statusTimer);
+    host.className = 'status-pill';
+    if (!text) return;
     host.textContent = text;
-    host.classList.add('show');
-    host.classList.toggle('loading', hideAfterMs === 0 && type === 'info');
-    host.classList.toggle('error', type === 'error');
-    if (hideAfterMs > 0) {
-        window.setTimeout(()=>{
-            host.classList.remove('show', 'loading', 'error');
+    host.classList.add('show', kind);
+    if (kind === 'info' || kind === 'error') {
+        statusTimer = window.setTimeout(()=>{
+            host.className = 'status-pill';
         }, hideAfterMs);
     }
 }

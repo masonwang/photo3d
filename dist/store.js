@@ -5,8 +5,13 @@ export const defaultParams = {
     pixelsPerMm: 4,
     arcDeg: 90,
     heightMm: 0,
+    copies: 1,
+    fitHeightMm: 256,
+    depthMix: 0.35,
+    nearThin: false,
     mirror: false,
-    invert: true,
+    autoTone: true,
+    invert: false,
     gamma: 1.0,
     brightness: 0,
     contrast: 30,
@@ -17,23 +22,27 @@ export const defaultParams = {
     baseTabWidthMm: 2,
     tagName: '',
     holeMm: 4,
-    textMm: 7,
-    asciiStl: false
+    textMm: 7
 };
 export const HOT_KEYS = new Set([
     'minThicknessMm',
     'maxThicknessMm',
+    'depthMix',
+    'nearThin',
+    'autoTone',
     'gamma',
     'brightness',
     'contrast',
-    'mirror',
     'invert',
     'smoothingPx'
 ]);
 export const COLD_KEYS = new Set([
+    'mirror',
     'widthMm',
     'arcDeg',
     'heightMm',
+    'copies',
+    'fitHeightMm',
     'pixelsPerMm',
     'borderMm',
     'baseExtendMm',

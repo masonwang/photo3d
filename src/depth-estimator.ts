@@ -1,88 +1,29 @@
 /**
- * AI depth estimation via Depth Anything V2 (Transformers.js, browser-only).
- *
- * Uses onnx-community/depth-anything-v2-small — a public model that requires
- * no authentication token. Transformers.js fetches and caches model weights
- * automatically on first use (~25 MB quantized ONNX).
- *
- * Output: normalized depth in [0,1] at the model's native resolution.
- * Higher value = closer to camera (foreground).
+ * AI depth estimation via Depth Anything V2 Small (see ai-runtime.ts for where
+ * it runs). The download is ~50 MB for WebGPU or ~27 MB for WASM, cached by the
+ * browser afterwards.
  */
 
-import { pipeline, env } from '@huggingface/transformers';
-import type { Luminance } from './image-processor';
+import { infer, type Model, type Say } from './ai-runtime';
+import { smallCopy, normalizeDepth, type Luminance } from './image-processor';
 
-(env as any).allowLocalModels = false;
-(env as any).allowRemoteModels = true;
+const MODEL: Model = {
+  task: 'depth-estimation',
+  id: 'onnx-community/depth-anything-v2-small',
+  name: 'AI depth model',
+  running: 'Estimating depth…',
+  // 5 s instead of 11 in Safari. The relief differs by 0.02 mm on average.
+  sizeWithoutGpu: 392,
+};
 
-const MODEL_ID = 'onnx-community/depth-anything-v2-small';
+// The model itself works at 518 px on the short side with a GPU; its output is scaled back
+// to the size of the image it is given, so a full-size photo only costs time.
+export const INPUT_PX = 1036;
 
-export type ProgressCallback = (msg: string) => void;
-
-let pipelinePromise: Promise<any> | null = null;
-
-function getDepthPipeline(onProgress?: ProgressCallback): Promise<any> {
-  if (!pipelinePromise) {
-    pipelinePromise = (pipeline as any)(
-      'depth-estimation',
-      MODEL_ID,
-      {
-        progress_callback: onProgress
-          ? (info: any) => {
-              if (info.status === 'downloading') {
-                const pct = info.progress != null ? ` ${Math.round(info.progress)}%` : '';
-                onProgress(`Downloading AI model…${pct}`);
-              } else if (info.status === 'loading') {
-                onProgress('Loading AI model…');
-              }
-            }
-          : undefined,
-      },
-    ).catch((err: unknown) => {
-      pipelinePromise = null;
-      throw err;
-    });
-  }
-  return pipelinePromise;
-}
-
-/**
- * Run Depth Anything V2 on a source image blob.
- * Returns a Luminance where higher values are closer to the camera.
- */
-export async function estimateDepth(
-  source: Blob,
-  onProgress?: ProgressCallback,
-): Promise<Luminance> {
-  const estimator = await getDepthPipeline(onProgress);
-  onProgress?.('Running depth estimation…');
-
-  const url = URL.createObjectURL(source);
-  try {
-    const output = await estimator(url);
-    const predicted_depth = output.predicted_depth;
-    const rawData = predicted_depth.data as Float32Array;
-    const dims = predicted_depth.dims as number[];
-    const W = dims[dims.length - 1];
-    const H = dims[dims.length - 2];
-    const offset = rawData.length - W * H;
-
-    // Max-only normalization (matches HF Space behavior): divide by max so the
-    // closest point = 1. Preserves relative depth ordering better than min-max,
-    // which can compress foreground when the background is far away.
-    const n = W * H;
-    let maxVal = 0;
-    for (let i = 0; i < n; i++) {
-      if (rawData[offset + i] > maxVal) maxVal = rawData[offset + i];
-    }
-    if (maxVal === 0) maxVal = 1;
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      out[i] = rawData[offset + i] / maxVal;
-    }
-
-    return { width: W, height: H, data: out };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+/** Depth of a photo in [0,1]; higher = closer to the camera. */
+export async function estimateDepth(photo: HTMLCanvasElement, say: Say): Promise<Luminance> {
+  return infer(MODEL, smallCopy(photo, INPUT_PX), {}, say, (output) => {
+    const { data, dims } = output.predicted_depth as { data: Float32Array; dims: number[] };
+    return normalizeDepth(data, dims[dims.length - 1], dims[dims.length - 2]);
+  });
 }

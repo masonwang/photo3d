@@ -97,7 +97,7 @@ function build() {
   console.log('  src/style.css -> dist/style.css');
 
   // Copy static SEO / PWA files
-  const STATIC = ['robots.txt', 'sitemap.xml', 'manifest.webmanifest', 'favicon.svg', 'CNAME', '404.html'];
+  const STATIC = ['robots.txt', 'sitemap.xml', 'manifest.webmanifest', 'favicon.svg', 'apple-touch-icon.png', 'CNAME', '404.html'];
   for (const f of STATIC) {
     const src = resolve(__dirname, f);
     if (existsSync(src)) {

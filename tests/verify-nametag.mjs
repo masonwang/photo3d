@@ -12,7 +12,7 @@ import {
   nameTagLayout, nameTagThickness, nameTagMask, buildNameTagMesh, updateNameTagZ, addNameTagFoot,
   FOOT_BAR_SPACING_MM,
 } from '../src/nametag.ts';
-import { buildMaskedMesh, cleanDiagonalPinches } from '../src/mesh-generator.ts';
+import { MAX_TRIANGLES, buildMaskedMesh, cleanDiagonalPinches } from '../src/mesh-generator.ts';
 import { meshToBinaryStl, validateBinaryStlBuffer } from '../src/stl-writer.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -34,14 +34,15 @@ function check(name, cond, detail = '') {
 function topology(mesh) {
   const und = new Map(), half = new Map(), used = new Set();
   const idx = mesh.indices;
+  const key = (u, v) => u * 2 ** 26 + v; // numbers: text keys take 3x as long
   for (let t = 0; t < idx.length; t += 3) {
     const tri = [idx[t], idx[t + 1], idx[t + 2]];
     for (let k = 0; k < 3; k++) {
       const u = tri[k], v = tri[(k + 1) % 3];
       used.add(u);
-      const uk = u < v ? `${u},${v}` : `${v},${u}`;
+      const uk = u < v ? key(u, v) : key(v, u);
       und.set(uk, (und.get(uk) ?? 0) + 1);
-      half.set(`${u},${v}`, (half.get(`${u},${v}`) ?? 0) + 1);
+      half.set(key(u, v), (half.get(key(u, v)) ?? 0) + 1);
     }
   }
   let badEdges = 0, badHalf = 0;
@@ -120,6 +121,12 @@ console.log('\n=== name tag layout ===');
   check('hole 0 -> no hole, photo moves up', noHole.hole === null && noHole.photo.y === f);
   const tall = nameTagLayout(base, 10);
   check('extreme aspect clamped to 2', Math.abs(tall.photo.h - 2 * pw) < 1e-9, `got ${tall.photo.h}`);
+
+  check('normal tags keep the requested resolution', L.pixelsPerMm === 5);
+  const huge = nameTagLayout({ ...base, widthMm: 300, pixelsPerMm: 20 }, 4 / 3);
+  const tris = 4 * (huge.W - 1) * (huge.H - 1);
+  check('a huge tag stays near the triangle limit', huge.pixelsPerMm < 20 && Math.abs(tris / MAX_TRIANGLES - 1) < 0.02,
+    `${tris} triangles at ${huge.pixelsPerMm.toFixed(2)} px/mm`);
 }
 
 // ---------- mesh topology ----------
